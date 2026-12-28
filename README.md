@@ -82,7 +82,7 @@ npx firebase-tools@latest deploy --only hosting
 - **Open-Source Libraries:** React 19, Vite 6, TypeScript 5.8, Tailwind CSS 4, `framer-motion`, `lucide-react`, Vitest 3.
 - **Design & UI Inspiration:** **Google Stitch** (project `projects/4485363738355708910`, screen `50dd4c312cf942a28b71a19562c327de` — *Editorial Ink & Paper* design system with `Newsreader`, `Inter`, and `JetBrains Mono`; earlier iteration explored in `projects/7408909472167751851`), Figma (read-only View seat). Note: **Mobbin** required a paid plan, so it was not used.
 - **AI-Assisted Development:** Google Antigravity, Claude Code.
-- **Optional AI API:** Google Gemini API (`gemini-2.5-flash`, user-supplied key only; 100% offline deterministic fallback runs by default).
+- **Optional AI API:** **Google Gemini 2.5 Flash** via **Firebase AI Logic (`firebase/ai`, `GoogleAIBackend`)** as the **default live mode** (zero API key required), with a **1-click toggle to 100% Local Offline Mode** and automatic fallback on any network/provisioning error. *(Production hardening recommendation: enable Firebase App Check with reCAPTCHA Enterprise on `briefready-gnd`.)*
 - **Hosting:** Firebase Hosting (static SPA, no database or auth required).
 
 ---

@@ -14,15 +14,21 @@ export interface LlmExtractionResult {
   clientQuestions: ClientQuestion[];
 }
 
+export interface LlmFollowUpResult {
+  updates: Partial<Record<PillarId, string>>;
+  deliverables: string[];
+  summary?: string;
+}
+
 const VALID_PILLARS = new Set<string>(PILLAR_ORDER);
 const VALID_STATUS = new Set<string>(["confirmed", "unclear", "missing"]);
 const VALID_PRIORITY = new Set<string>(["blocker", "high", "optional"]);
 
-const SYSTEM_PROMPT = `You are BriefReady, an evidence-first project brief auditor.
+export const BRIEFREADY_SYSTEM_PROMPT = `You are BriefReady, an evidence-first project brief auditor.
 Given a pasted client project request, extract ONLY explicitly stated facts.
 Rules:
 1. NEVER invent pages, features, deadlines, tech stacks, budgets, or content ownership.
-2. Every item with status "confirmed" or "unclear" MUST include a "quote" that is an EXACT verbatim substring from the pasted text.
+2. Every item with status "confirmed" or "unclear" MUST include a "quote" that is an EXACT verbatim substring from the pasted text (exact punctuation & casing).
 3. Subjective or ambiguous terms (e.g., modern, simple, quickly, ASAP, affordable, like Notion, by next month, convert better) MUST be labeled "unclear" with a short "whyUnclear" explanation.
 4. Any of the 7 pillars without explicit client facts must have an item with status "missing".
 5. Pillars must be one of: goal, deliverables, features, content_assets, timeline, budget_constraints, definition_of_done.
@@ -47,7 +53,23 @@ Return ONLY valid JSON matching this shape:
   ]
 }`;
 
-function validateLlmPayload(raw: unknown): LlmExtractionResult {
+export const BRIEFREADY_FOLLOWUP_PROMPT = `You are BriefReady refining an existing project brief from a user's follow-up note or pasted client reply.
+Rules:
+1. Extract ONLY facts explicitly stated in the FOLLOW-UP text. NEVER invent or guess details.
+2. Map each explicit detail to one of the 7 pillars: goal, deliverables, features, content_assets, timeline, budget_constraints, definition_of_done.
+3. For each updated pillar, return a short clean factual phrase drawn strictly from the follow-up text.
+4. Return empty "updates" if the follow-up does not settle any concrete detail (e.g., "sounds good" or "thanks").
+
+Return ONLY valid JSON matching this shape:
+{
+  "updates": {
+    "timeline": "Launch May 15"
+  },
+  "deliverables": ["Optional newly stated deliverable"],
+  "summary": "One crisp sentence summarizing what was updated (no invented facts)."
+}`;
+
+export function validateLlmPayload(raw: unknown): LlmExtractionResult {
   if (!raw || typeof raw !== "object") {
     throw new Error("Invalid LLM response: expected JSON object.");
   }
@@ -143,6 +165,31 @@ function validateLlmPayload(raw: unknown): LlmExtractionResult {
   return { title, items, deliverablesChecklist, clientQuestions };
 }
 
+export function validateFollowUpPayload(raw: unknown): LlmFollowUpResult {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("Invalid follow-up response: expected JSON object.");
+  }
+  const obj = raw as Record<string, unknown>;
+  const updates: Partial<Record<PillarId, string>> = {};
+  if (obj.updates && typeof obj.updates === "object") {
+    for (const [k, v] of Object.entries(obj.updates as Record<string, unknown>)) {
+      if (VALID_PILLARS.has(k) && typeof v === "string" && v.trim().length > 0) {
+        updates[k as PillarId] = v.trim();
+      }
+    }
+  }
+  const deliverables = Array.isArray(obj.deliverables)
+    ? obj.deliverables
+        .filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+        .map((d) => d.trim())
+    : [];
+  const summary =
+    typeof obj.summary === "string" && obj.summary.trim().length > 0
+      ? obj.summary.trim()
+      : undefined;
+  return { updates, deliverables, summary };
+}
+
 export async function extractWithGemini(
   inputText: string,
   apiKey: string,
@@ -163,7 +210,7 @@ export async function extractWithGemini(
       signal: combinedSignal,
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }],
+          parts: [{ text: BRIEFREADY_SYSTEM_PROMPT }],
         },
         contents: [
           {

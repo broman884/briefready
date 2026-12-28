@@ -27,16 +27,14 @@ import { SAMPLE_REQUESTS } from "./data/sampleRequests";
 import { analyzeRequest } from "./engine/analyzer";
 import { maskPii } from "./engine/piiMasker";
 import { applyFollowUpMessage, applyQuickPick } from "./engine/refiner";
-import type {
-  BriefReadyReport,
-  PillarId,
-  SampleRequest,
-} from "./types/brief";
+import { maskPii as maskPiiFn, unmaskPii } from "./engine/piiMasker";
+import { PILLAR_META, PILLAR_ORDER, type BriefReadyReport, type PillarId, type SampleRequest } from "./types/brief";
 
 const STORAGE_REPORT_KEY = "briefready.activeReport.v1";
 const STORAGE_RECENT_KEY = "briefready.recentReports.v1";
 const STORAGE_THEME_KEY = "briefready.darkMode.v1";
 const STORAGE_MASK_KEY = "briefready.maskPii.v1";
+const STORAGE_ENGINE_KEY = "briefready.engineMode.v1";
 const SESSION_API_KEY = "briefready.geminiApiKey.v1";
 const MAX_RECENT_REPORTS = 6;
 
@@ -104,7 +102,16 @@ export default function App() {
     }
   });
 
-  const [preferLlm, setPreferLlm] = useState(false);
+  // Default to Gemini 2.5 via Firebase AI Logic; user can toggle Local Mode in 1 click
+  const [preferLlm, setPreferLlm] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_ENGINE_KEY);
+      if (saved === "local") return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
   const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
     try {
       return sessionStorage.getItem(SESSION_API_KEY) ?? "";
@@ -164,6 +171,14 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(STORAGE_ENGINE_KEY, preferLlm ? "gemini" : "local");
+    } catch {
+      // Ignore storage errors
+    }
+  }, [preferLlm]);
+
+  useEffect(() => {
+    try {
       if (report) {
         localStorage.setItem(STORAGE_REPORT_KEY, JSON.stringify(report));
       } else {
@@ -211,6 +226,7 @@ export default function App() {
             maskPii: maskPiiEnabled,
             geminiApiKey,
             preferLlm,
+            useFirebaseAi: true,
           }),
           // Snappy 3-step audit ticker (~380ms)
           new Promise((resolve) => setTimeout(resolve, 380)),
@@ -266,6 +282,23 @@ export default function App() {
     setArtifactOpen(false);
   };
 
+  const handleSetEngineMode = useCallback(
+    (mode: "gemini" | "local") => {
+      const nextPreferLlm = mode === "gemini";
+      setPreferLlm(nextPreferLlm);
+      showToast(
+        nextPreferLlm
+          ? "Switched to Gemini 2.5 (Firebase AI Logic + Quote Verifier)."
+          : "Switched to 100% Local Offline Mode."
+      );
+    },
+    [showToast]
+  );
+
+  const handleToggleEngineMode = useCallback(() => {
+    handleSetEngineMode(preferLlm ? "local" : "gemini");
+  }, [preferLlm, handleSetEngineMode]);
+
   const handleSaveSettings = (nextPreferLlm: boolean, nextKey: string) => {
     setPreferLlm(nextPreferLlm);
     setGeminiApiKey(nextKey);
@@ -276,9 +309,11 @@ export default function App() {
       // Ignore storage errors
     }
     showToast(
-      nextPreferLlm && nextKey
-        ? "Optional Gemini API mode enabled (with Quote Verifier & local fallback)."
-        : "Switched to 100% Local Deterministic Mode."
+      nextPreferLlm
+        ? nextKey
+          ? "Gemini 2.5 enabled with your custom API key (+ Quote Verifier)."
+          : "Gemini 2.5 enabled via Firebase AI Logic (+ Quote Verifier)."
+        : "Switched to 100% Local Offline Mode."
     );
   };
 
@@ -472,9 +507,104 @@ export default function App() {
     });
   }, []);
 
-  const handleSubmitFollowUp = useCallback(() => {
+  const handleSubmitFollowUp = useCallback(async () => {
     const trimmed = draftInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || !report) return;
+    setDraftInput("");
+
+    if (preferLlm && !geminiApiKey.trim()) {
+      try {
+        const pii = maskPiiEnabled
+          ? maskPiiFn(trimmed)
+          : { maskedText: trimmed, matches: [], count: 0 };
+        const { refineWithFirebaseAi, isFirebaseAiConfigured } = await import(
+          "./engine/firebaseAi"
+        );
+        if (isFirebaseAiConfigured()) {
+          const aiRes = await refineWithFirebaseAi(report, pii.maskedText);
+          const resolvedPillars = PILLAR_ORDER.filter((p) =>
+            Boolean(aiRes.updates[p])
+          );
+          if (resolvedPillars.length > 0) {
+            setReport((prev) => {
+              if (!prev) return prev;
+              const nextFields = { ...prev.briefFields };
+              const nextQuestions = prev.clientQuestions.map((q) => ({ ...q }));
+              for (const pillar of resolvedPillars) {
+                const rawVal = aiRes.updates[pillar]!;
+                const restoredVal = unmaskPii(rawVal, pii.matches);
+                nextFields[pillar] = {
+                  value: restoredVal,
+                  provenance: "user-edited",
+                };
+                for (const q of nextQuestions) {
+                  if (q.linkedItemId === `missing-${pillar}`) {
+                    q.included = false;
+                  }
+                }
+              }
+              const nextDel = [...prev.deliverablesChecklist];
+              for (const dText of aiRes.deliverables) {
+                const restored = unmaskPii(dText, pii.matches);
+                if (
+                  !nextDel.some(
+                    (d) => d.text.toLowerCase() === restored.toLowerCase()
+                  )
+                ) {
+                  nextDel.push({
+                    id: `del-fu-${Date.now().toString(36)}-${nextDel.length}`,
+                    text: restored,
+                    confirmed: false,
+                    done: false,
+                    provenance: "user-edited",
+                  });
+                }
+              }
+              const settled = PILLAR_ORDER.filter((p) => {
+                const f = nextFields[p];
+                return (
+                  f.value.trim().length > 0 &&
+                  f.value.trim().toLowerCase() !== "to be confirmed"
+                );
+              }).length;
+              const labels = resolvedPillars
+                .map((p) => PILLAR_META[p].shortLabel)
+                .join(", ");
+              const summary =
+                aiRes.summary ||
+                `Updated ${resolvedPillars.length} pillar${
+                  resolvedPillars.length === 1 ? "" : "s"
+                } (${labels}) — now ${settled}/7 settled.`;
+              const next: BriefReadyReport = {
+                ...prev,
+                briefFields: nextFields,
+                deliverablesChecklist: nextDel,
+                clientQuestions: nextQuestions,
+                followUps: [
+                  ...(prev.followUps ?? []),
+                  {
+                    id: `fu-${Date.now().toString(36)}`,
+                    userText: trimmed,
+                    summary,
+                    resolvedPillars,
+                    timestamp: new Date().toISOString(),
+                  },
+                ],
+                updatedAt: new Date().toISOString(),
+              };
+              setRecentReports((history) =>
+                history.map((item) => (item.id === next.id ? next : item))
+              );
+              return next;
+            });
+            return;
+          }
+        }
+      } catch {
+        // Fall through silently to deterministic follow-up parser
+      }
+    }
+
     setReport((prev) => {
       if (!prev) return prev;
       const { report: next } = applyFollowUpMessage(prev, trimmed);
@@ -483,8 +613,7 @@ export default function App() {
       );
       return next;
     });
-    setDraftInput("");
-  }, [draftInput]);
+  }, [draftInput, report, preferLlm, geminiApiKey, maskPiiEnabled]);
 
   const artifactTabs: Array<{
     id: ArtifactTabId;
@@ -537,6 +666,7 @@ export default function App() {
           onSelectRecent={handleSelectRecent}
           onDeleteRecent={handleDeleteRecent}
           onOpenSettings={() => setSettingsOpen(true)}
+          onSetEngineMode={handleSetEngineMode}
           onToggleMaskPii={() => setMaskPiiEnabled((v) => !v)}
           onToggleDarkMode={() => setDarkMode((v) => !v)}
         />
@@ -554,6 +684,7 @@ export default function App() {
             preferLlm={preferLlm}
             hasApiKey={geminiApiKey.trim().length > 0}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onToggleEngineMode={handleToggleEngineMode}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenCanvas={() => openCanvasAt(activeArtifactTab)}
           />

@@ -36,6 +36,7 @@ interface SidebarProps {
   onSelectRecent: (report: BriefReadyReport) => void;
   onDeleteRecent: (reportId: string) => void;
   onOpenSettings: () => void;
+  onSetEngineMode: (mode: "gemini" | "local") => void;
   onToggleMaskPii: () => void;
   onToggleDarkMode: () => void;
 }
@@ -62,6 +63,7 @@ function SidebarBody({
   onSelectRecent,
   onDeleteRecent,
   onOpenSettings,
+  onSetEngineMode,
   onToggleMaskPii,
   onToggleDarkMode,
 }: {
@@ -79,6 +81,7 @@ function SidebarBody({
   onSelectRecent: (report: BriefReadyReport) => void;
   onDeleteRecent: (reportId: string) => void;
   onOpenSettings: () => void;
+  onSetEngineMode: (mode: "gemini" | "local") => void;
   onToggleMaskPii: () => void;
   onToggleDarkMode: () => void;
 }) {
@@ -277,43 +280,79 @@ function SidebarBody({
           compact ? "flex flex-col items-center px-2" : "px-2.5"
         }`}
       >
-        {/* Engine / Settings trigger */}
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          title={
-            isLlmActive
-              ? "Gemini 2.5 verified mode — click to configure"
-              : "Local Engine — click to configure optional Gemini API"
-          }
-          aria-label={
-            isLlmActive
-              ? "Engine settings: Gemini 2.5"
-              : "Engine settings: Local Engine"
-          }
-          className={`flex items-center rounded-xl text-[#5C5951] transition-colors hover:bg-[#EAE4D9]/70 hover:text-[#181715] focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#A39E93] dark:hover:bg-[#23211E] dark:hover:text-[#F5F2EB] ${
-            compact
-              ? "h-10 w-10 justify-center"
-              : "w-full justify-between px-3 py-2 text-[12.5px] font-medium"
-          }`}
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <Cpu className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {!compact && (
-              <span className="truncate">
-                {isLlmActive ? "Gemini 2.5" : "Local Engine"}
+        {/* Gemini | Local segmented switch */}
+        {compact ? (
+          <button
+            type="button"
+            onClick={() => onSetEngineMode(isLlmActive ? "local" : "gemini")}
+            title={
+              isLlmActive
+                ? "Gemini 2.5 (Firebase AI Logic) — click to switch to Local Mode"
+                : "Local Offline Mode — click to switch to Gemini 2.5"
+            }
+            aria-label={
+              isLlmActive
+                ? "Switch from Gemini to Local Mode"
+                : "Switch from Local Mode to Gemini"
+            }
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#5C5951] transition-colors hover:bg-[#EAE4D9]/70 hover:text-[#181715] focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#A39E93] dark:hover:bg-[#23211E] dark:hover:text-[#F5F2EB]"
+          >
+            <span className="relative flex h-4 w-4 items-center justify-center">
+              <Cpu className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span
+                className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[#F4F0E8] dark:ring-[#1B1A18] ${
+                  isLlmActive ? "bg-[#10B981]" : "bg-[#5C5951] dark:bg-[#A39E93]"
+                }`}
+                aria-hidden="true"
+              />
+            </span>
+          </button>
+        ) : (
+          <div className="space-y-1.5 px-1.5 pb-1">
+            <div className="flex items-center justify-between px-1.5">
+              <span className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-[#5C5951] dark:text-[#A39E93]">
+                Engine
               </span>
-            )}
-          </span>
-          {!compact && (
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                isLlmActive ? "bg-[#181715] dark:bg-[#F5F2EB]" : "bg-[#10B981]"
-              }`}
-              aria-hidden="true"
-            />
-          )}
-        </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="text-[10.5px] font-medium text-[#5C5951] underline decoration-[#EAE4D9] underline-offset-2 hover:text-[#181715] dark:text-[#A39E93] dark:decoration-[#2F2C27] dark:hover:text-[#F5F2EB]"
+              >
+                Options
+              </button>
+            </div>
+            <div
+              role="group"
+              aria-label="Analysis engine mode"
+              className="grid grid-cols-2 rounded-xl border border-[#EAE4D9] bg-[#EAE4D9]/45 p-0.5 dark:border-[#2F2C27] dark:bg-[#141312]"
+            >
+              <button
+                type="button"
+                aria-pressed={isLlmActive}
+                onClick={() => onSetEngineMode("gemini")}
+                className={`rounded-lg py-1.5 text-[11.5px] font-medium transition-colors ${
+                  isLlmActive
+                    ? "bg-[#181715] text-[#FCFAF7] dark:bg-[#F5F2EB] dark:text-[#141312]"
+                    : "text-[#5C5951] hover:text-[#181715] dark:text-[#A39E93] dark:hover:text-[#F5F2EB]"
+                }`}
+              >
+                Gemini
+              </button>
+              <button
+                type="button"
+                aria-pressed={!isLlmActive}
+                onClick={() => onSetEngineMode("local")}
+                className={`rounded-lg py-1.5 text-[11.5px] font-medium transition-colors ${
+                  !isLlmActive
+                    ? "bg-[#181715] text-[#FCFAF7] dark:bg-[#F5F2EB] dark:text-[#141312]"
+                    : "text-[#5C5951] hover:text-[#181715] dark:text-[#A39E93] dark:hover:text-[#F5F2EB]"
+                }`}
+              >
+                Local
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* PII Shield toggle */}
         <button
@@ -394,9 +433,9 @@ export function Sidebar({
   recentReports,
   maskPii,
   piiCount,
-  analysisMode,
+  analysisMode: _analysisMode,
   preferLlm,
-  hasApiKey,
+  hasApiKey: _hasApiKey,
   darkMode,
   onToggleCollapse,
   onCloseMobile,
@@ -405,11 +444,11 @@ export function Sidebar({
   onSelectRecent,
   onDeleteRecent,
   onOpenSettings,
+  onSetEngineMode,
   onToggleMaskPii,
   onToggleDarkMode,
 }: SidebarProps) {
-  const isLlmActive =
-    analysisMode === "llm-verified" || (preferLlm && hasApiKey);
+  const isLlmActive = preferLlm;
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -454,6 +493,7 @@ export function Sidebar({
           onSelectRecent={onSelectRecent}
           onDeleteRecent={onDeleteRecent}
           onOpenSettings={onOpenSettings}
+          onSetEngineMode={onSetEngineMode}
           onToggleMaskPii={onToggleMaskPii}
           onToggleDarkMode={onToggleDarkMode}
         />
@@ -499,6 +539,7 @@ export function Sidebar({
                 onSelectRecent={handleMobileAction(onSelectRecent)}
                 onDeleteRecent={onDeleteRecent}
                 onOpenSettings={handleMobileAction(onOpenSettings)}
+                onSetEngineMode={onSetEngineMode}
                 onToggleMaskPii={onToggleMaskPii}
                 onToggleDarkMode={onToggleDarkMode}
               />

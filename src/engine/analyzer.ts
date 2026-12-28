@@ -18,6 +18,7 @@ export interface AnalyzeOptions {
   maskPii: boolean;
   geminiApiKey?: string;
   preferLlm?: boolean;
+  useFirebaseAi?: boolean;
 }
 
 export interface AnalyzeOutput {
@@ -82,6 +83,17 @@ function ensureAllPillarsRepresented(items: ReviewItem[]): ReviewItem[] {
   return result;
 }
 
+function friendlyFallbackReason(err: unknown): string {
+  const msg = err instanceof Error ? err.message : "Network or service error";
+  if (/PERMISSION_DENIED|AI Logic|not enabled|403/i.test(msg)) {
+    return "Firebase AI Logic is not yet enabled on this project — used Local Offline Mode seamlessly.";
+  }
+  if (/timeout/i.test(msg)) {
+    return "Gemini request timed out — used Local Offline Mode seamlessly.";
+  }
+  return `Gemini unavailable (${msg}) — used Local Offline Mode seamlessly.`;
+}
+
 export async function analyzeRequest(
   originalRequest: string,
   options: AnalyzeOptions
@@ -100,23 +112,39 @@ export async function analyzeRequest(
   let analysisMode: BriefReadyReport["analysisMode"] = "local-deterministic";
   let fallbackNotice: string | undefined;
 
-  const canTryLlm =
-    Boolean(options.preferLlm) &&
-    Boolean(options.geminiApiKey && options.geminiApiKey.trim().length > 0) &&
-    Boolean(originalRequest.trim());
+  const hasCustomKey = Boolean(
+    options.geminiApiKey && options.geminiApiKey.trim().length > 0
+  );
+  const canTryLlm = Boolean(options.preferLlm) && Boolean(originalRequest.trim());
 
-  if (canTryLlm && options.geminiApiKey) {
+  if (canTryLlm) {
     try {
-      const llm = await extractWithGemini(textForEngine, options.geminiApiKey);
-      title = llm.title;
-      rawItems = llm.items;
-      rawDeliverables = llm.deliverablesChecklist;
-      rawQuestions = llm.clientQuestions;
-      analysisMode = "llm-verified";
+      if (hasCustomKey && options.geminiApiKey) {
+        const llm = await extractWithGemini(textForEngine, options.geminiApiKey);
+        title = llm.title;
+        rawItems = llm.items;
+        rawDeliverables = llm.deliverablesChecklist;
+        rawQuestions = llm.clientQuestions;
+        analysisMode = "llm-verified";
+      } else if (options.useFirebaseAi !== false) {
+        // Dynamic import keeps Node unit tests clean when preferLlm is false
+        const { extractWithFirebaseAi, isFirebaseAiConfigured } = await import(
+          "./firebaseAi"
+        );
+        if (!isFirebaseAiConfigured()) {
+          throw new Error("Firebase AI Logic config is missing.");
+        }
+        const llm = await extractWithFirebaseAi(textForEngine);
+        title = llm.title;
+        rawItems = llm.items;
+        rawDeliverables = llm.deliverablesChecklist;
+        rawQuestions = llm.clientQuestions;
+        analysisMode = "llm-verified";
+      } else {
+        throw new Error("No LLM backend enabled.");
+      }
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Unknown network or schema error";
-      fallbackNotice = `LLM extraction failed (${message}). Automatically fell back to 100% Local Deterministic Mode.`;
+      fallbackNotice = friendlyFallbackReason(err);
       const local = analyzeDeterministic(originalRequest);
       title = local.title;
       rawItems = local.items;
