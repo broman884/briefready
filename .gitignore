@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+
+# Firebase
+.firebase/
+firebase-debug.log
+
+# Environment / secrets
+.env
+.env.*
+*.local
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Internal team form guides & scratch media (kept locally only)
+FORM_GUIDE_*.md
+ROUND2_BUILD_INSTRUCTIONS.md
+BriefReady_HackForge27_Reel.mp4
+GND STUDIO_BriefReady.pptx

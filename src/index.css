@@ -1,0 +1,159 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-editorial: "Newsreader", Georgia, Cambria, "Times New Roman", serif;
+  --font-display: "Newsreader", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    font-family: var(--font-sans);
+    overflow-x: clip;
+  }
+
+  .font-editorial {
+    font-family: var(--font-editorial);
+    font-optical-sizing: auto;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+}
+
+/* Tactile focus shadow for Editorial Ink & Paper composer */
+.editorial-composer {
+  box-shadow: 0 2px 12px rgba(24, 23, 21, 0.04);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease, background-color 0.2s ease;
+}
+
+.editorial-composer:focus-within {
+  box-shadow: 0 4px 20px rgba(24, 23, 21, 0.07);
+}
+
+.dark .editorial-composer {
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+
+.dark .editorial-composer:focus-within {
+  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.42);
+}
+
+/* Subtle archival preview card hover elevation */
+.editorial-card {
+  box-shadow: 0 1px 4px rgba(24, 23, 21, 0.04);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease, transform 0.2s ease;
+}
+
+.editorial-card:hover {
+  box-shadow: 0 6px 22px -8px rgba(24, 23, 21, 0.1);
+}
+
+.dark .editorial-card {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+.dark .editorial-card:hover {
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.5);
+}
+
+/* Verbatim ink-marker highlight sweep animation */
+@keyframes highlightSweep {
+  0% {
+    background-size: 0% 100%;
+  }
+  100% {
+    background-size: 100% 100%;
+  }
+}
+
+.editorial-mark-confirmed {
+  background-image: linear-gradient(rgba(16, 185, 129, 0.14), rgba(16, 185, 129, 0.14));
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: 100% 100%;
+  animation: highlightSweep 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.editorial-mark-unclear {
+  background-image: linear-gradient(rgba(217, 119, 6, 0.14), rgba(217, 119, 6, 0.14));
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: 100% 100%;
+  animation: highlightSweep 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
+}
+
+@keyframes quotePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.48);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes quotePulseAmber {
+  0% {
+    box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.48);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(217, 119, 6, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(217, 119, 6, 0);
+  }
+}
+
+.highlight-pulse-confirmed {
+  animation: quotePulse 1s ease-out 2;
+}
+
+.highlight-pulse-unclear {
+  animation: quotePulseAmber 1s ease-out 2;
+}
+
+/* Warm archival scrollbars */
+.studio-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.studio-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(92, 89, 81, 0.24);
+  border-radius: 9999px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(92, 89, 81, 0.42);
+}
+
+.dark .studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(163, 158, 147, 0.22);
+}
+
+.dark .studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(163, 158, 147, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editorial-mark-confirmed,
+  .editorial-mark-unclear,
+  .highlight-pulse-confirmed,
+  .highlight-pulse-unclear {
+    animation: none !important;
+  }
+}
