@@ -368,3 +368,99 @@ export function formatAgentMd(
 
   return lines.join("\n");
 }
+
+export function formatUpgradedPrompt(report: BriefReadyReport): string {
+  const r = computeReadiness(report);
+  const confirmedItems = report.items.filter(
+    (i) => i.status === "confirmed" && i.provenance === "client-quoted"
+  );
+  const userEditedFields = PILLAR_ORDER.filter(
+    (p) =>
+      report.briefFields[p].provenance === "user-edited" &&
+      report.briefFields[p].value.trim().length > 0 &&
+      report.briefFields[p].value.trim().toLowerCase() !== "to be confirmed"
+  );
+  const unresolvedItems = report.items.filter(
+    (i) =>
+      (i.status === "unclear" || i.status === "missing") &&
+      !(i.status === "missing" && userEditedFields.includes(i.pillar))
+  );
+
+  const lines: string[] = [
+    `# ${report.title} — BriefReady Upgraded Brief`,
+    `Readiness: ${r.confirmedCount}/${r.totalPillars} client-confirmed` +
+      (r.userEditedCount > 0 ? ` (+${r.userEditedCount} confirmed by you)` : "") +
+      ` — ${r.isReadyToQuote ? "Ready to build" : "NOT ready to build"}`,
+    "",
+    "## Confirmed Scope (Quoted from Original Request)",
+  ];
+
+  if (confirmedItems.length === 0) {
+    lines.push("- None confirmed in the original request yet.");
+  } else {
+    for (const item of confirmedItems) {
+      lines.push(`- [${PILLAR_META[item.pillar].shortLabel}] ${item.summary}`);
+      if (item.quote) {
+        lines.push(`  > "${item.quote}"`);
+      }
+    }
+  }
+
+  lines.push("", "## Confirmed via Quick-Fix / Follow-Up (Edited by You)");
+  if (userEditedFields.length === 0) {
+    lines.push("- None yet.");
+  } else {
+    for (const pillar of userEditedFields) {
+      lines.push(
+        `- [${PILLAR_META[pillar].label}] ${report.briefFields[pillar].value} (Edited by you)`
+      );
+    }
+  }
+
+  lines.push("", "## Still To Be Confirmed — DO NOT ASSUME");
+  if (unresolvedItems.length === 0) {
+    lines.push("- All 7 core pillars are settled (no unresolved gaps or unclear phrases).");
+  } else {
+    for (const item of unresolvedItems) {
+      const tag =
+        item.provenance === "unverified-ai"
+          ? "[UNVERIFIED AI — BLOCKED]"
+          : item.status === "unclear"
+            ? "[UNCLEAR]"
+            : "[MISSING]";
+      lines.push(
+        `- [${PILLAR_META[item.pillar].shortLabel}] ${item.summary} ${tag}`
+      );
+    }
+  }
+
+  const checklistItems = report.deliverablesChecklist.filter((d) => {
+    const pendingMatch = /^del-pending-(.+)$/.exec(d.id);
+    if (pendingMatch && userEditedFields.includes(pendingMatch[1] as PillarId)) {
+      return false;
+    }
+    return true;
+  });
+
+  lines.push("", "## Deliverables Checklist");
+  if (checklistItems.length === 0) {
+    lines.push("- [ ] Confirm deliverables before building");
+  } else {
+    for (const d of checklistItems) {
+      const suffix =
+        d.provenance === "user-edited"
+          ? " (Edited by you)"
+          : d.confirmed && d.quote
+            ? ` — _"${d.quote}"_`
+            : "";
+      lines.push(`- [${d.done ? "x" : " "}] ${d.text}${suffix}`);
+    }
+  }
+
+  lines.push(
+    "",
+    'Do NOT invent scope for items listed under "Still To Be Confirmed".'
+  );
+
+  return lines.join("\n");
+}

@@ -1,25 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowRight,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Edit3,
-  FileEdit,
-  GitFork,
   MessageSquare,
   Shield,
   ShieldAlert,
-  Terminal,
   X,
 } from "lucide-react";
+import { QUICK_PROMPTS, QUICK_SUGGESTIONS } from "../data/quickSuggestions";
 import {
   HARD_LENGTH_CAP,
   SOFT_LENGTH_WARNING,
 } from "../engine/deterministic";
-import { computeReadiness } from "../engine/exporters";
+import {
+  computeReadiness,
+  formatClientReply,
+  formatUpgradedPrompt,
+} from "../engine/exporters";
 import { runSimulatedHallucinationCheck } from "../engine/quoteVerifier";
 import {
   PILLAR_META,
@@ -27,6 +31,7 @@ import {
   type BriefReadyReport,
   type HallucinationCheckResult,
   type PiiMaskResult,
+  type PillarId,
   type ReviewItem,
 } from "../types/brief";
 import { SparkleMark } from "./SparkleMark";
@@ -44,7 +49,8 @@ interface ChatThreadProps {
   isAnalyzing: boolean;
   auditStep?: number;
   onComposerChange: (text: string) => void;
-  onSubmitNewRequest: () => void;
+  onSubmitFollowUp: () => void;
+  onQuickPick: (pillar: PillarId, value: string) => void;
   onReanalyzeEdited: (newText: string) => void;
   onSelectItem: (itemId: string) => void;
   onOpenArtifact: (tab: ArtifactTabId) => void;
@@ -124,18 +130,62 @@ function buildHighlightedSegments(
   return segments;
 }
 
+async function copyTextSafely(text: string): Promise<void> {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand("copy");
+  } finally {
+    document.body.removeChild(ta);
+  }
+}
+
+function MorphCopyIcon({ copied }: { copied: boolean }) {
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.span
+        key={copied ? "check" : "copy"}
+        initial={{ scale: 0.65, rotate: -18, opacity: 0 }}
+        animate={{ scale: 1, rotate: 0, opacity: 1 }}
+        exit={{ scale: 0.65, rotate: 18, opacity: 0 }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        className="inline-flex h-3.5 w-3.5 items-center justify-center"
+      >
+        {copied ? (
+          <Check className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+        ) : (
+          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+      </motion.span>
+    </AnimatePresence>
+  );
+}
+
 export function ChatThread({
   report,
   piiResult,
   maskPii,
   selectedItemId,
-  activeArtifactTab,
   artifactOpen,
   composerText,
   isAnalyzing,
   auditStep = 1,
   onComposerChange,
-  onSubmitNewRequest,
+  onSubmitFollowUp,
+  onQuickPick,
   onReanalyzeEdited,
   onSelectItem,
   onOpenArtifact,
@@ -143,18 +193,46 @@ export function ChatThread({
   const [isEditingBubble, setIsEditingBubble] = useState(false);
   const [editDraft, setEditDraft] = useState(report.originalRequest);
   const [showMaskedPreview, setShowMaskedPreview] = useState(false);
+  const [auditExpanded, setAuditExpanded] = useState(false);
+  const [copiedAction, setCopiedAction] = useState<"brief" | "questions" | null>(
+    null
+  );
   const [hallucinationDemo, setHallucinationDemo] =
     useState<HallucinationCheckResult | null>(null);
+
   const markRefs = useRef<Record<string, HTMLElement | null>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const followUpCountRef = useRef<number>(report.followUps?.length ?? 0);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setEditDraft(report.originalRequest);
     setIsEditingBubble(false);
     setHallucinationDemo(null);
     setShowMaskedPreview(false);
+    setAuditExpanded(false);
+    setCopiedAction(null);
+    followUpCountRef.current = report.followUps?.length ?? 0;
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [report.id, report.originalRequest]);
+
+  // Smoothly scroll to bottom when a new follow-up turn is appended
+  useEffect(() => {
+    const count = report.followUps?.length ?? 0;
+    if (count > followUpCountRef.current) {
+      const el = scrollContainerRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      }
+    }
+    followUpCountRef.current = count;
+  }, [report.followUps?.length]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const segments = useMemo(
     () => buildHighlightedSegments(report.originalRequest, report.items),
@@ -173,18 +251,26 @@ export function ChatThread({
   const confirmed = report.items.filter((i) => i.status === "confirmed");
   const unclear = report.items.filter((i) => i.status === "unclear");
   const missing = report.items.filter((i) => i.status === "missing");
+
   const readinessPct = Math.round(
     (readiness.settledCount / readiness.totalPillars) * 100
   );
-  const tbcCount = useMemo(
+
+  const unresolvedPillars = useMemo(
     () =>
       PILLAR_ORDER.filter(
         (p) =>
-          report.briefFields[p]?.value.trim().toLowerCase() ===
-          "to be confirmed"
-      ).length,
-    [report.briefFields]
+          readiness.pillarStates[p] === "missing" ||
+          readiness.pillarStates[p] === "unclear"
+      ),
+    [readiness.pillarStates]
   );
+  const visibleGaps = unresolvedPillars.slice(0, 4);
+  const remainingGapCount = Math.max(
+    0,
+    unresolvedPillars.length - visibleGaps.length
+  );
+
   const includedQuestionsCount = useMemo(
     () => report.clientQuestions.filter((q) => q.included).length,
     [report.clientQuestions]
@@ -196,31 +282,39 @@ export function ChatThread({
     setIsEditingBubble(false);
   };
 
+  const handleMarkSelect = (itemId: string) => {
+    onSelectItem(itemId);
+    setAuditExpanded(true);
+  };
+
+  const handleCopyAction = useCallback(
+    async (kind: "brief" | "questions") => {
+      const content =
+        kind === "brief"
+          ? formatUpgradedPrompt(report)
+          : formatClientReply(report, "friendly");
+      await copyTextSafely(content);
+      setCopiedAction(kind);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedAction(null);
+      }, 2200);
+    },
+    [report]
+  );
+
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    if (
+      (e.key === "Enter" && !e.shiftKey) ||
+      ((e.metaKey || e.ctrlKey) && e.key === "Enter")
+    ) {
       e.preventDefault();
-      if (composerText.trim() && !isAnalyzing) onSubmitNewRequest();
+      if (composerText.trim() && !isAnalyzing) onSubmitFollowUp();
     }
   };
 
-  const artifactChips: Array<{
-    id: ArtifactTabId;
-    label: string;
-    icon: typeof GitFork;
-    count?: number;
-  }> = [
-    { id: "brief", label: "Draft Brief", icon: FileEdit },
-    {
-      id: "questions",
-      label: "Client Questions",
-      icon: MessageSquare,
-      count: includedQuestionsCount,
-    },
-    { id: "graph", label: "Execution Graph", icon: GitFork },
-    { id: "agent", label: "AGENT.md", icon: Terminal },
-  ];
-
   const isOverSoft = composerText.length > SOFT_LENGTH_WARNING;
+  const followUps = report.followUps ?? [];
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-[#FCFAF7] dark:bg-[#141312]">
@@ -230,7 +324,7 @@ export function ChatThread({
         className="studio-scroll flex-1 overflow-y-auto px-4 pb-8 pt-5 sm:px-6 sm:pt-7"
       >
         <div
-          className={`mx-auto flex w-full flex-col gap-8 ${
+          className={`mx-auto flex w-full flex-col gap-7 ${
             artifactOpen ? "max-w-2xl" : "max-w-[740px]"
           }`}
         >
@@ -302,17 +396,17 @@ export function ChatThread({
                       }}
                       role="button"
                       tabIndex={0}
-                      onClick={() => refId && onSelectItem(refId)}
+                      onClick={() => refId && handleMarkSelect(refId)}
                       onKeyDown={(e) => {
                         if ((e.key === "Enter" || e.key === " ") && refId) {
                           e.preventDefault();
-                          onSelectItem(refId);
+                          handleMarkSelect(refId);
                         }
                       }}
                       title={
                         isUnclear
-                          ? "Unclear wording — click to inspect"
-                          : "Confirmed quote — click to inspect"
+                          ? "Unclear wording — click to inspect quote details"
+                          : "Confirmed quote — click to inspect quote details"
                       }
                       className={`cursor-pointer rounded-[3px] px-1 py-0.5 text-inherit transition-all focus-visible:outline-2 focus-visible:outline-[#181715] dark:focus-visible:outline-[#F5F2EB] ${
                         isUnclear
@@ -399,7 +493,7 @@ export function ChatThread({
             </AnimatePresence>
           </motion.div>
 
-          {/* Turn 2: 3-Step Audit Ticker or Borderless Editorial Assistant Reply */}
+          {/* Turn 2: Calm, Scannable 3-Part Assistant Reply */}
           <AnimatePresence mode="wait">
             {isAnalyzing ? (
               <motion.div
@@ -467,53 +561,55 @@ export function ChatThread({
                   <SparkleMark size="sm" />
                 </div>
 
-                <div className="min-w-0 flex-1 space-y-6 text-[14.5px] leading-relaxed text-[#181715] dark:text-[#F5F2EB]">
-                  {/* Readiness Verdict + Liquid Ink & Emerald Progress Bar */}
+                <div className="min-w-0 flex-1 space-y-5 text-[14.5px] leading-relaxed text-[#181715] dark:text-[#F5F2EB]">
+                  {/* Part A — Verdict & Compact Collapsible Audit */}
                   <div className="space-y-3">
-                    <p className="text-[15px] leading-[1.65]">
+                    <p className="text-[15.5px] leading-[1.6]">
                       I audited{" "}
-                      <span className="font-editorial text-[17.5px] font-medium">
+                      <span className="font-editorial text-[18px] font-medium">
                         {report.title}
                       </span>
                       :{" "}
                       <span className="font-semibold">
-                        {readiness.confirmedCount}/7
+                        {readiness.settledCount}/7
                       </span>{" "}
-                      pillars confirmed
+                      settled
                       {readiness.userEditedCount > 0 && (
                         <motion.span
                           initial={{ scale: 0.88, opacity: 0 }}
                           animate={{ scale: 1, opacity: 1 }}
-                          className="ml-1.5 inline-flex items-center rounded-full bg-[#4F46E5]/10 px-2 py-0.5 text-[11.5px] font-medium text-[#4338CA] dark:bg-[#4F46E5]/20 dark:text-[#A5B4FC]"
+                          className="ml-1.5 inline-flex items-center rounded-full bg-[#4F46E5]/10 px-2 py-0.5 text-[11px] font-medium text-[#4338CA] dark:bg-[#4F46E5]/20 dark:text-[#A5B4FC]"
                         >
-                          +{readiness.userEditedCount} edited by you
+                          {readiness.confirmedCount} quoted ·{" "}
+                          {readiness.userEditedCount} edited
                         </motion.span>
                       )}{" "}
                       —{" "}
-                      <span
-                        className={
-                          readiness.isReadyToQuote
-                            ? "font-medium text-[#047857] dark:text-[#6EE7B7]"
-                            : "font-medium text-[#BE123C] dark:text-[#FDA4AF]"
-                        }
-                      >
-                        {readiness.isReadyToQuote
-                          ? "ready to quote"
-                          : "not ready to quote yet"}
-                      </span>
-                      .
+                      {unresolvedPillars.length === 0 ? (
+                        <span className="font-medium text-[#047857] dark:text-[#6EE7B7]">
+                          ready to quote.
+                        </span>
+                      ) : (
+                        <span className="text-[#5C5951] dark:text-[#A39E93]">
+                          {unresolvedPillars.length} quick{" "}
+                          {unresolvedPillars.length === 1
+                            ? "decision"
+                            : "decisions"}{" "}
+                          left.
+                        </span>
+                      )}
                     </p>
 
+                    {/* Sleek animated readiness bar */}
                     <div className="max-w-lg space-y-2.5">
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EAE4D9] dark:bg-[#2F2C27]">
                         <motion.div
-                          initial={{ width: 0 }}
+                          initial={false}
                           animate={{ width: `${readinessPct}%` }}
                           transition={{
                             type: "spring",
-                            stiffness: 170,
-                            damping: 24,
-                            delay: 0.08,
+                            stiffness: 180,
+                            damping: 26,
                           }}
                           className={`h-full rounded-full ${
                             readiness.isReadyToQuote
@@ -523,34 +619,48 @@ export function ChatThread({
                         />
                       </div>
 
-                      <div
-                        className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5"
-                        aria-label="7 core brief pillars readiness"
-                      >
-                        {PILLAR_ORDER.map((pillarId) => {
-                          const st = readiness.pillarStates[pillarId];
-                          const dotClass =
-                            st === "confirmed"
-                              ? "bg-[#10B981]"
-                              : st === "user-edited"
-                                ? "bg-[#4F46E5]"
-                                : st === "unclear"
-                                  ? "bg-[#D97706]"
-                                  : "bg-[#EAE4D9] dark:bg-[#2F2C27]";
-                          return (
-                            <span
-                              key={pillarId}
-                              title={`${PILLAR_META[pillarId].label}: ${st}`}
-                              className="inline-flex items-center gap-1.5 text-[11.5px] text-[#5C5951] dark:text-[#A39E93]"
-                            >
-                              <span
-                                className={`h-2 w-2 rounded-full ${dotClass}`}
-                                aria-hidden="true"
-                              />
-                              <span>{PILLAR_META[pillarId].shortLabel}</span>
-                            </span>
-                          );
-                        })}
+                      {/* Clickable compact count pills toggling detailed quote breakdown */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-expanded={auditExpanded}
+                          onClick={() => setAuditExpanded((v) => !v)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#10B981]/10 px-2.5 py-1 text-[12px] font-medium text-[#047857] transition-colors hover:bg-[#10B981]/18 focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#6EE7B7]"
+                        >
+                          <span aria-hidden="true">✓</span>
+                          <span>{confirmed.length} Confirmed</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-expanded={auditExpanded}
+                          onClick={() => setAuditExpanded((v) => !v)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-[#D97706]/60 bg-[#D97706]/10 px-2.5 py-1 text-[12px] font-medium text-[#92400E] transition-colors hover:bg-[#D97706]/18 focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#FCD34D]"
+                        >
+                          <span aria-hidden="true">?</span>
+                          <span>{unclear.length} Unclear</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-expanded={auditExpanded}
+                          onClick={() => setAuditExpanded((v) => !v)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#E11D48]/10 px-2.5 py-1 text-[12px] font-medium text-[#BE123C] transition-colors hover:bg-[#E11D48]/18 focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#FDA4AF]"
+                        >
+                          <span aria-hidden="true">!</span>
+                          <span>{readiness.missingCount} Missing</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-expanded={auditExpanded}
+                          onClick={() => setAuditExpanded((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-medium text-[#5C5951] transition-colors hover:bg-[#F4F0E8] hover:text-[#181715] focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#A39E93] dark:hover:bg-[#23211E] dark:hover:text-[#F5F2EB]"
+                        >
+                          <span>{auditExpanded ? "Hide quotes" : "Quotes"}</span>
+                          {auditExpanded ? (
+                            <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                          )}
+                        </button>
                       </div>
                     </div>
 
@@ -563,183 +673,273 @@ export function ChatThread({
                         {report.truncatedWarning}
                       </p>
                     )}
+
+                    {/* Collapsible Detailed Verbatim Quote Breakdown */}
+                    <AnimatePresence initial={false}>
+                      {auditExpanded && (
+                        <motion.div
+                          key="detailed-audit-breakdown"
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{
+                            duration: 0.24,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                          className="overflow-hidden"
+                        >
+                          <div className="space-y-4 rounded-2xl border border-[#EAE4D9] bg-[#FFFFFF]/70 p-4 dark:border-[#2F2C27] dark:bg-[#1B1A18]/70">
+                            {/* Confirmed verbatim receipts */}
+                            <div className="space-y-1.5">
+                              <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5C5951] dark:text-[#A39E93]">
+                                Confirmed ({confirmed.length})
+                              </h3>
+                              {confirmed.length === 0 ? (
+                                <p className="text-[12.5px] text-[#5C5951] dark:text-[#A39E93]">
+                                  No explicit verbatim requirements yet.
+                                </p>
+                              ) : (
+                                <ul className="space-y-1.5">
+                                  {confirmed.map((item) => {
+                                    const active = selectedItemId === item.id;
+                                    return (
+                                      <li key={item.id}>
+                                        <button
+                                          type="button"
+                                          onClick={() => onSelectItem(item.id)}
+                                          className={`flex w-full flex-col gap-1 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[#F4F0E8]/75 dark:hover:bg-[#23211E] ${
+                                            active ? "bg-[#10B981]/10" : ""
+                                          }`}
+                                        >
+                                          <span className="text-[13px] text-[#181715] dark:text-[#F5F2EB]">
+                                            {item.summary}
+                                          </span>
+                                          {item.quote && (
+                                            <span className="w-fit max-w-full rounded-r-md border-l-2 border-[#10B981] bg-[#F4F0E8] px-2 py-0.5 font-mono text-[11.5px] text-[#047857] dark:bg-[#23211E] dark:text-[#6EE7B7]">
+                                              “{item.quote}”
+                                            </span>
+                                          )}
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              )}
+                            </div>
+
+                            {/* Unclear wording */}
+                            {unclear.length > 0 && (
+                              <div className="space-y-1.5">
+                                <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5C5951] dark:text-[#A39E93]">
+                                  Unclear wording ({unclear.length})
+                                </h3>
+                                <ul className="space-y-1">
+                                  {unclear.map((item) => {
+                                    const active = selectedItemId === item.id;
+                                    return (
+                                      <li key={item.id}>
+                                        <button
+                                          type="button"
+                                          onClick={() => onSelectItem(item.id)}
+                                          className={`flex w-full flex-col gap-1 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[#F4F0E8]/75 sm:flex-row sm:items-baseline sm:gap-2 dark:hover:bg-[#23211E] ${
+                                            active ? "bg-[#D97706]/10" : ""
+                                          }`}
+                                        >
+                                          {item.quote && (
+                                            <span className="w-fit shrink-0 rounded-md border border-dashed border-[#D97706] bg-[#D97706]/10 px-2 py-0.5 font-mono text-[11.5px] text-[#92400E] dark:text-[#FCD34D]">
+                                              “{item.quote}”
+                                            </span>
+                                          )}
+                                          {item.whyUnclear && (
+                                            <span className="text-[12.5px] text-[#5C5951] dark:text-[#A39E93]">
+                                              {item.whyUnclear}
+                                            </span>
+                                          )}
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* Missing */}
+                            {missing.length > 0 && (
+                              <div className="space-y-1.5">
+                                <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5C5951] dark:text-[#A39E93]">
+                                  Originally missing ({missing.length})
+                                </h3>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {missing.map((item) => (
+                                    <span
+                                      key={item.id}
+                                      className="inline-flex items-center gap-1.5 rounded-full bg-[#E11D48]/10 px-2.5 py-0.5 text-[11.5px] font-medium text-[#BE123C] dark:text-[#FDA4AF]"
+                                    >
+                                      <span
+                                        className="h-1.5 w-1.5 rounded-full bg-[#E11D48]"
+                                        aria-hidden="true"
+                                      />
+                                      {PILLAR_META[item.pillar].shortLabel}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
 
-                  {/* Confirmed Rows — Verbatim Mono Quote Receipts (2px emerald left accent) */}
-                  <section className="space-y-2.5">
-                    <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#5C5951] dark:text-[#A39E93]">
-                      Confirmed{" "}
-                      <span className="font-normal">· {confirmed.length}</span>
-                    </h3>
-                    {confirmed.length === 0 ? (
-                      <p className="text-[13.5px] text-[#5C5951] dark:text-[#A39E93]">
-                        No explicit verbatim requirements found yet.
-                      </p>
-                    ) : (
-                      <ul className="space-y-2">
-                        {confirmed.map((item, idx) => {
-                          const active = selectedItemId === item.id;
-                          return (
-                            <motion.li
-                              key={item.id}
-                              initial={{ opacity: 0, y: 6 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{
-                                duration: 0.22,
-                                delay: idx * 0.035,
-                                ease: [0.22, 1, 0.36, 1],
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => onSelectItem(item.id)}
-                                className={`flex w-full flex-col gap-1 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[#F4F0E8]/75 focus-visible:outline-2 focus-visible:outline-[#181715] dark:hover:bg-[#1B1A18] dark:focus-visible:outline-[#F5F2EB] ${
-                                  active ? "bg-[#10B981]/10" : ""
-                                }`}
-                              >
-                                <span className="flex items-start gap-2 text-[13.5px] leading-snug text-[#181715] dark:text-[#F5F2EB]">
-                                  <span
-                                    className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#10B981]"
-                                    aria-hidden="true"
-                                  />
-                                  <span>{item.summary}</span>
-                                </span>
-                                {item.quote && (
-                                  <span className="ml-3.5 inline-block w-fit max-w-full rounded-r-md border-l-2 border-[#10B981] bg-[#F4F0E8] px-2.5 py-1 font-mono text-[12px] leading-snug text-[#047857] dark:bg-[#23211E] dark:text-[#6EE7B7]">
-                                    “{item.quote}”
-                                  </span>
-                                )}
-                              </button>
-                            </motion.li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </section>
-
-                  {/* Unclear Wording Editorial Rows (zero stacked dashed row boxes) */}
-                  <section className="space-y-2">
-                    <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#5C5951] dark:text-[#A39E93]">
-                      Unclear wording{" "}
-                      <span className="font-normal">· {unclear.length}</span>
-                    </h3>
-                    {unclear.length === 0 ? (
-                      <p className="text-[13.5px] text-[#5C5951] dark:text-[#A39E93]">
-                        No vague adjectives or relative deadlines detected.
-                      </p>
-                    ) : (
-                      <ul className="space-y-1.5">
-                        {unclear.map((item, idx) => {
-                          const active = selectedItemId === item.id;
-                          return (
-                            <motion.li
-                              key={item.id}
-                              initial={{ opacity: 0, y: 6 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              transition={{
-                                duration: 0.22,
-                                delay: idx * 0.035,
-                                ease: [0.22, 1, 0.36, 1],
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => onSelectItem(item.id)}
-                                className={`flex w-full flex-col gap-1 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-[#F4F0E8]/75 focus-visible:outline-2 focus-visible:outline-[#181715] sm:flex-row sm:items-baseline sm:gap-2.5 dark:hover:bg-[#1B1A18] dark:focus-visible:outline-[#F5F2EB] ${
-                                  active ? "bg-[#D97706]/10" : ""
-                                }`}
-                              >
-                                {item.quote && (
-                                  <span className="w-fit shrink-0 rounded-md border border-dashed border-[#D97706] bg-[#D97706]/10 px-2 py-0.5 font-mono text-[12px] text-[#92400E] dark:text-[#FCD34D]">
-                                    “{item.quote}”
-                                  </span>
-                                )}
-                                {item.whyUnclear && (
-                                  <span className="min-w-0 text-[13px] leading-snug text-[#5C5951] dark:text-[#A39E93]">
-                                    {item.whyUnclear}
-                                  </span>
-                                )}
-                              </button>
-                            </motion.li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </section>
-
-                  {/* Missing Pills */}
-                  {missing.length > 0 && (
-                    <section className="space-y-2">
-                      <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#5C5951] dark:text-[#A39E93]">
-                        Missing{" "}
-                        <span className="font-normal">
-                          · locked to To be confirmed
+                  {/* Part B — "Fix gaps in 1 click" Card */}
+                  <AnimatePresence mode="wait">
+                    {unresolvedPillars.length === 0 ? (
+                      <motion.div
+                        key="all-pillars-settled"
+                        initial={{ opacity: 0, y: 6, scale: 0.99 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex items-center gap-2.5 rounded-2xl border border-[#10B981]/30 bg-[#10B981]/10 px-4 py-3 text-[13.5px] font-medium text-[#047857] dark:text-[#6EE7B7]"
+                      >
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#10B981] text-[#FFFFFF] dark:text-[#141312]">
+                          <Check className="h-3 w-3" aria-hidden="true" />
                         </span>
-                      </h3>
-                      <div className="flex flex-wrap gap-1.5">
-                        {missing.map((item) => {
-                          const active = selectedItemId === item.id;
-                          return (
-                            <motion.button
-                              key={item.id}
-                              type="button"
-                              whileTap={{ scale: 0.96 }}
-                              onClick={() => onSelectItem(item.id)}
-                              title={item.summary}
-                              className={`inline-flex items-center gap-1.5 rounded-full bg-[#E11D48]/10 px-3 py-1 text-[12px] font-medium text-[#BE123C] transition-colors hover:bg-[#E11D48]/16 focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#FDA4AF] dark:hover:bg-[#E11D48]/20 ${
-                                active ? "ring-1 ring-[#E11D48]" : ""
-                              }`}
-                            >
-                              <span
-                                className="h-1.5 w-1.5 rounded-full bg-[#E11D48]"
-                                aria-hidden="true"
-                              />
-                              {PILLAR_META[item.pillar].shortLabel}
-                            </motion.button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* Embedded Interactive Draft Brief Canvas Preview Card */}
-                  <div className="space-y-3 pt-1">
-                    <motion.div
-                      whileHover={{ y: -2 }}
-                      transition={{
-                        type: "spring",
-                        stiffness: 340,
-                        damping: 26,
-                      }}
-                      className="editorial-card group flex flex-col gap-4 rounded-2xl border border-[#EAE4D9] bg-[#FFFFFF] p-4 sm:flex-row sm:items-center sm:justify-between dark:border-[#2F2C27] dark:bg-[#1B1A18]"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#EAE4D9] bg-[#F4F0E8] text-[#181715] dark:border-[#2F2C27] dark:bg-[#23211E] dark:text-[#F5F2EB]">
-                          <FileEdit
-                            className="h-4 w-4"
-                            aria-hidden="true"
-                          />
+                        <span>
+                          All 7 pillars covered — ready to copy or share.
                         </span>
-                        <div className="min-w-0">
-                          <p className="font-editorial truncate text-[17px] font-medium leading-snug text-[#181715] dark:text-[#F5F2EB]">
-                            Draft Brief · {report.title}
-                          </p>
-                          <p className="mt-0.5 text-[12.5px] leading-snug text-[#5C5951] dark:text-[#A39E93]">
-                            {readiness.confirmedCount}/7 confirmed
-                            {readiness.userEditedCount > 0
-                              ? ` (+${readiness.userEditedCount} edited)`
-                              : ""}{" "}
-                            · {tbcCount} To be confirmed · Deliverables &amp;{" "}
-                            {includedQuestionsCount} Client Questions ready
-                          </p>
+                      </motion.div>
+                    ) : (
+                      <motion.section
+                        key="quick-fix-card"
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        aria-labelledby="quick-fix-heading"
+                        className="editorial-card rounded-2xl border border-[#EAE4D9] bg-[#FFFFFF] p-4 dark:border-[#2F2C27] dark:bg-[#1B1A18]"
+                      >
+                        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                          <h2
+                            id="quick-fix-heading"
+                            className="font-editorial text-[17px] font-medium text-[#181715] dark:text-[#F5F2EB]"
+                          >
+                            Fix gaps in 1 click
+                          </h2>
+                          <span className="text-[11.5px] text-[#5C5951] dark:text-[#A39E93]">
+                            Tagged{" "}
+                            <span className="font-medium text-[#4338CA] dark:text-[#A5B4FC]">
+                              Edited by you
+                            </span>{" "}
+                            · never fake-quoted
+                          </span>
                         </div>
-                      </div>
+
+                        <div className="divide-y divide-[#EAE4D9]/80 dark:divide-[#2F2C27]">
+                          <AnimatePresence initial={false}>
+                            {visibleGaps.map((pillar) => {
+                              const st = readiness.pillarStates[pillar];
+                              const isUnclear = st === "unclear";
+                              const options = QUICK_SUGGESTIONS[pillar];
+                              return (
+                                <motion.div
+                                  key={pillar}
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: "auto" }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  transition={{
+                                    duration: 0.24,
+                                    ease: [0.22, 1, 0.36, 1],
+                                  }}
+                                  className="overflow-hidden"
+                                >
+                                  <div className="py-3 first:pt-1 last:pb-1">
+                                    <div className="mb-2 flex items-center gap-2">
+                                      <span
+                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                          isUnclear
+                                            ? "bg-[#D97706]"
+                                            : "bg-[#E11D48]"
+                                        }`}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="text-[13px] font-medium text-[#181715] dark:text-[#F5F2EB]">
+                                        {QUICK_PROMPTS[pillar]}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5 pl-3.5">
+                                      {options.map((opt) => (
+                                        <motion.button
+                                          key={opt}
+                                          type="button"
+                                          whileHover={{ y: -1 }}
+                                          whileTap={{ scale: 0.96 }}
+                                          onClick={() =>
+                                            onQuickPick(pillar, opt)
+                                          }
+                                          className="rounded-full border border-[#EAE4D9] bg-[#F4F0E8]/75 px-3 py-1 text-left text-[12px] font-medium text-[#181715] transition-colors hover:border-[#181715] hover:bg-[#181715] hover:text-[#FCFAF7] focus-visible:outline-2 focus-visible:outline-[#181715] dark:border-[#2F2C27] dark:bg-[#23211E] dark:text-[#F5F2EB] dark:hover:border-[#F5F2EB] dark:hover:bg-[#F5F2EB] dark:hover:text-[#141312]"
+                                        >
+                                          {opt}
+                                        </motion.button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </motion.div>
+                              );
+                            })}
+                          </AnimatePresence>
+                        </div>
+
+                        {remainingGapCount > 0 && (
+                          <p className="mt-2 border-t border-[#EAE4D9]/70 pt-2 text-[11.5px] text-[#5C5951] dark:border-[#2F2C27] dark:text-[#A39E93]">
+                            +{remainingGapCount} more open{" "}
+                            {remainingGapCount === 1 ? "pillar" : "pillars"}{" "}
+                            appear next as you resolve these, or reply below.
+                          </p>
+                        )}
+                      </motion.section>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Part C — Instant 1-Click Action Bar */}
+                  <div className="space-y-2.5 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => void handleCopyAction("brief")}
+                        className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-[#181715] px-4 py-2 text-[12.5px] font-medium text-[#FCFAF7] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715] dark:bg-[#F5F2EB] dark:text-[#141312] dark:focus-visible:outline-[#F5F2EB]"
+                      >
+                        <MorphCopyIcon copied={copiedAction === "brief"} />
+                        <span>
+                          {copiedAction === "brief"
+                            ? "Copied Upgraded Brief"
+                            : "Copy Upgraded Brief"}
+                        </span>
+                      </motion.button>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => void handleCopyAction("questions")}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#EAE4D9] bg-[#FFFFFF] px-3.5 py-2 text-[12.5px] font-medium text-[#181715] transition-colors hover:border-[#181715]/35 hover:bg-[#F4F0E8]/60 focus-visible:outline-2 focus-visible:outline-[#181715] dark:border-[#2F2C27] dark:bg-[#1B1A18] dark:text-[#F5F2EB] dark:hover:border-[#F5F2EB]/35 dark:hover:bg-[#23211E]"
+                      >
+                        <MessageSquare
+                          className="h-3.5 w-3.5 text-[#5C5951] dark:text-[#A39E93]"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {copiedAction === "questions"
+                            ? "Copied Questions"
+                            : `Copy Client Questions (${includedQuestionsCount})`}
+                        </span>
+                        <MorphCopyIcon copied={copiedAction === "questions"} />
+                      </motion.button>
 
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.97 }}
                         onClick={() => onOpenArtifact("brief")}
-                        className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#181715] px-4 py-2 text-[12.5px] font-medium text-[#FCFAF7] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715] dark:bg-[#F5F2EB] dark:text-[#141312] dark:focus-visible:outline-[#F5F2EB]"
+                        className="group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#EAE4D9] bg-[#FFFFFF] px-3.5 py-2 text-[12.5px] font-medium text-[#181715] transition-colors hover:border-[#181715]/35 hover:bg-[#F4F0E8]/60 focus-visible:outline-2 focus-visible:outline-[#181715] dark:border-[#2F2C27] dark:bg-[#1B1A18] dark:text-[#F5F2EB] dark:hover:border-[#F5F2EB]/35 dark:hover:bg-[#23211E]"
                       >
                         <span>Open Canvas</span>
                         <ArrowRight
@@ -747,46 +947,10 @@ export function ChatThread({
                           aria-hidden="true"
                         />
                       </motion.button>
-                    </motion.div>
-
-                    {/* Compact Canvas Jump Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {artifactChips.map((chip) => {
-                        const Icon = chip.icon;
-                        const active =
-                          artifactOpen && activeArtifactTab === chip.id;
-                        return (
-                          <button
-                            key={chip.id}
-                            type="button"
-                            onClick={() => onOpenArtifact(chip.id)}
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#181715] dark:focus-visible:outline-[#F5F2EB] ${
-                              active
-                                ? "border-[#181715] bg-[#181715] text-[#FCFAF7] dark:border-[#F5F2EB] dark:bg-[#F5F2EB] dark:text-[#141312]"
-                                : "border-[#EAE4D9] bg-[#FFFFFF] text-[#5C5951] hover:border-[#181715]/30 hover:text-[#181715] dark:border-[#2F2C27] dark:bg-[#1B1A18] dark:text-[#A39E93] dark:hover:border-[#F5F2EB]/30 dark:hover:text-[#F5F2EB]"
-                            }`}
-                          >
-                            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{chip.label}</span>
-                            {typeof chip.count === "number" &&
-                              chip.count > 0 && (
-                                <span
-                                  className={`rounded-full px-1.5 text-[10.5px] font-semibold ${
-                                    active
-                                      ? "bg-[#FCFAF7]/20 text-[#FCFAF7] dark:bg-[#141312]/15 dark:text-[#141312]"
-                                      : "bg-[#F4F0E8] text-[#181715] dark:bg-[#23211E] dark:text-[#F5F2EB]"
-                                  }`}
-                                >
-                                  {chip.count}
-                                </span>
-                              )}
-                          </button>
-                        );
-                      })}
                     </div>
 
-                    {/* Subtle Hallucination Check Inline Link */}
-                    <div className="pt-0.5">
+                    {/* Subtle Judge Demo: Hallucination Check */}
+                    <div>
                       <button
                         type="button"
                         onClick={() =>
@@ -864,10 +1028,62 @@ export function ChatThread({
               </motion.div>
             )}
           </AnimatePresence>
+
+          {/* Multi-Turn Follow-Up Refinement Turns */}
+          {followUps.length > 0 && (
+            <div className="flex flex-col gap-5 pt-1">
+              <AnimatePresence initial={false}>
+                {followUps.map((turn) => (
+                  <motion.div
+                    key={turn.id}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex flex-col gap-4"
+                  >
+                    {/* Follow-up user bubble */}
+                    <div className="flex justify-end">
+                      <div className="font-editorial max-w-[88%] rounded-2xl rounded-tr-sm border border-[#EAE4D9] bg-[#F4F0E8] px-4 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap text-[#181715] sm:max-w-[78%] dark:border-[#2F2C27] dark:bg-[#23211E] dark:text-[#F5F2EB]">
+                        {turn.userText}
+                      </div>
+                    </div>
+
+                    {/* Follow-up assistant reply */}
+                    <div className="flex items-start gap-3.5 sm:gap-4">
+                      <div className="mt-0.5 shrink-0">
+                        <SparkleMark size="sm" />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <p className="text-[14px] leading-relaxed text-[#181715] dark:text-[#F5F2EB]">
+                          {turn.summary}
+                        </p>
+                        {turn.resolvedPillars.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {turn.resolvedPillars.map((pillarId) => (
+                              <span
+                                key={pillarId}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#4F46E5]/10 px-2.5 py-0.5 text-[11.5px] font-medium text-[#4338CA] dark:bg-[#4F46E5]/20 dark:text-[#A5B4FC]"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full bg-[#4F46E5]"
+                                  aria-hidden="true"
+                                />
+                                {PILLAR_META[pillarId].shortLabel} · Edited by you
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Pinned Archival Paper Pill Bottom Composer */}
+      {/* Pinned Archival Paper Multi-Turn Follow-Up Composer */}
       <div className="shrink-0 bg-gradient-to-t from-[#FCFAF7] via-[#FCFAF7]/95 to-[#FCFAF7]/0 px-4 pb-4 pt-2 sm:px-6 dark:from-[#141312] dark:via-[#141312]/95 dark:to-[#141312]/0">
         <div
           className={`mx-auto w-full ${
@@ -876,7 +1092,7 @@ export function ChatThread({
         >
           <div className="editorial-composer flex items-end gap-2 rounded-[24px] border border-[#EAE4D9] bg-[#FFFFFF] py-2 pl-5 pr-2.5 dark:border-[#2F2C27] dark:bg-[#1B1A18]">
             <label htmlFor="follow-up-request-composer" className="sr-only">
-              Paste a new client request
+              Answer a gap or paste client follow-up reply
             </label>
             <textarea
               id="follow-up-request-composer"
@@ -884,15 +1100,15 @@ export function ChatThread({
               value={composerText}
               onChange={(e) => onComposerChange(e.target.value)}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Paste a new client request to audit…"
+              placeholder="Answer a gap or paste client's reply (e.g. '4 pages, May 15, $1,500')…"
               className="font-editorial studio-scroll max-h-32 flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-relaxed text-[#181715] placeholder:text-[#5C5951]/75 focus:outline-none dark:text-[#F5F2EB] dark:placeholder:text-[#A39E93]/75"
             />
             <motion.button
               type="button"
-              aria-label="Review request"
+              aria-label="Send follow-up"
               disabled={!composerText.trim() || isAnalyzing}
               whileTap={{ scale: composerText.trim() ? 0.94 : 1 }}
-              onClick={onSubmitNewRequest}
+              onClick={onSubmitFollowUp}
               className="group flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#181715] text-[#FCFAF7] transition-opacity hover:opacity-90 disabled:bg-[#EAE4D9] disabled:text-[#5C5951]/60 dark:bg-[#F5F2EB] dark:text-[#141312] dark:disabled:bg-[#2F2C27] dark:disabled:text-[#A39E93]/50"
             >
               <ArrowUp

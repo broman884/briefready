@@ -26,6 +26,7 @@ import { TopBar } from "./components/TopBar";
 import { SAMPLE_REQUESTS } from "./data/sampleRequests";
 import { analyzeRequest } from "./engine/analyzer";
 import { maskPii } from "./engine/piiMasker";
+import { applyFollowUpMessage, applyQuickPick } from "./engine/refiner";
 import type {
   BriefReadyReport,
   PillarId,
@@ -460,22 +461,47 @@ export default function App() {
     }
   };
 
+  const handleQuickPick = useCallback((pillar: PillarId, value: string) => {
+    setReport((prev) => {
+      if (!prev) return prev;
+      const next = applyQuickPick(prev, pillar, value);
+      setRecentReports((history) =>
+        history.map((item) => (item.id === next.id ? next : item))
+      );
+      return next;
+    });
+  }, []);
+
+  const handleSubmitFollowUp = useCallback(() => {
+    const trimmed = draftInput.trim();
+    if (!trimmed) return;
+    setReport((prev) => {
+      if (!prev) return prev;
+      const { report: next } = applyFollowUpMessage(prev, trimmed);
+      setRecentReports((history) =>
+        history.map((item) => (item.id === next.id ? next : item))
+      );
+      return next;
+    });
+    setDraftInput("");
+  }, [draftInput]);
+
   const artifactTabs: Array<{
     id: ArtifactTabId;
     label: string;
     icon: typeof GitFork;
     badge?: number;
   }> = [
-    { id: "brief", label: "Draft Brief", icon: FileEdit },
+    { id: "brief", label: "Brief", icon: FileEdit },
     {
       id: "questions",
-      label: "Client Questions",
+      label: "Questions",
       icon: MessageSquare,
       badge: report
         ? report.clientQuestions.filter((q) => q.included).length
         : undefined,
     },
-    { id: "graph", label: "Execution Graph", icon: GitFork },
+    { id: "graph", label: "Graph", icon: GitFork },
     { id: "agent", label: "AGENT.md", icon: Terminal },
   ];
 
@@ -818,7 +844,8 @@ export default function App() {
                     isAnalyzing={isAnalyzing}
                     auditStep={auditStep}
                     onComposerChange={setDraftInput}
-                    onSubmitNewRequest={handleSubmitDraft}
+                    onSubmitFollowUp={handleSubmitFollowUp}
+                    onQuickPick={handleQuickPick}
                     onReanalyzeEdited={(txt) => void runAnalysis(txt)}
                     onSelectItem={(id) => setSelectedItemId(id)}
                     onOpenArtifact={openCanvasAt}

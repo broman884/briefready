@@ -84,23 +84,51 @@ const CONTENT_PATTERNS: PatternRule[] = [
       /\b(?:keep\s+(?:our|the)\s+(?:current|existing)\s+[\w\s,&-]{2,35}|must\s+match\s+(?:our|the)\s+existing\s+[\w\s,&-]{2,35}|use\s+(?:our|the)\s+(?:current|existing)\s+[\w\s,&-]{2,35}|(?:we|i)\s+(?:will|'ll)\s+(?:provide|supply|send|share)\s+[\w\s,&-]{2,40}|brand\s+guidelines\s+(?:attached|ready|available))\b/gi,
     summarize: (m) => `Asset/brand direction: ${cleanSnippet(m)}`,
   },
+  {
+    pillar: "content_assets",
+    regex:
+      /\b(?:(?:client|they|she|he|we|i)(?:'ll|\s+(?:will|can))?\s+(?:provide|provides|supply|supplies|send|sends|share|shares|write|writes|draft|drafts|handle|handles)\s+(?:the\s+|our\s+|their\s+|final\s+|all\s+)?(?:photos?|images?|copy|text|content|assets?|logos?|brand\s+guidelines)(?:\s+(?:and|&)\s+(?:photos?|images?|copy|text|content|assets?|logos?))?|(?:photos?|images?|copy|assets?|logos?)\s+(?:are\s+)?ready)\b/gi,
+    summarize: (m) => `Asset/copy ownership: ${cleanSnippet(m)}`,
+  },
 ];
 
 const TIMELINE_EXPLICIT_PATTERNS: PatternRule[] = [
   {
     pillar: "timeline",
     regex:
-      /\b(?:by|before|on|deadline|due|launch(?:ing)?\s+on)\s+(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/gi,
+      /\b(?:by|before|on|deadline|due|launch(?:ing)?(?:\s+on)?)\s+(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/gi,
     summarize: (m) => `Explicit date: ${cleanSnippet(m)}`,
+  },
+  {
+    pillar: "timeline",
+    regex:
+      /\b(?:(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/gi,
+    summarize: (m) => `Explicit date: ${cleanSnippet(m)}`,
+  },
+  {
+    pillar: "timeline",
+    regex: /\b(?:by|before|on)\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/gi,
+    summarize: (m) => `Explicit weekday target: ${cleanSnippet(m)}`,
   },
   {
     pillar: "timeline",
     regex: /\b(?:in|within)\s+\d{1,3}\s+(?:business\s+)?(?:days?|weeks?|months?)\b/gi,
     summarize: (m) => `Stated duration: ${cleanSnippet(m)}`,
   },
+  {
+    pillar: "timeline",
+    regex: /\b\d{1,3}\s+(?:business\s+)?(?:days?|weeks?|months?)\b/gi,
+    summarize: (m) => `Stated duration: ${cleanSnippet(m)}`,
+  },
 ];
 
 const BUDGET_CONSTRAINTS_PATTERNS: PatternRule[] = [
+  {
+    pillar: "budget_constraints",
+    regex:
+      /\b(?:fixed\s+)?budget(?:\s+(?:is|of|:))?\s*(?:[$€£₹]\s?\d[\d,]*(?:\.\d{1,2})?(?:\s*[kK])?|\b(?:USD|EUR|GBP|INR)\s*\d[\d,]*(?:\s*[kK])?\b)/gi,
+    summarize: (m) => `Explicit budget figure: ${cleanSnippet(m)}`,
+  },
   {
     pillar: "budget_constraints",
     regex: /(?:[$€£₹]\s?\d[\d,]*(?:\.\d{1,2})?(?:\s*[kK])?|\b(?:USD|EUR|GBP|INR)\s*\d[\d,]*(?:\s*[kK])?\b)/g,
@@ -124,6 +152,12 @@ const DOD_PATTERNS: PatternRule[] = [
     pillar: "definition_of_done",
     regex:
       /\b(?:\d+\s+rounds?\s+of\s+revisions?(?:\s+included)?(?:\s+before\s+[\w\s]+)?|TestFlight\s+handoff|source\s+code\s+handoff|Figma\s+(?:files?|handoff)|deploy(?:ed)?\s+to\s+[\w.-]+|live\s+on\s+[\w.-]+|App\s+Store\s+submission|Google\s+Play\s+submission|sign[- ]off|QA\s+testing|hand\s?off\s+documentation)\b/gi,
+    summarize: (m) => `Handoff / done criteria: ${cleanSnippet(m)}`,
+  },
+  {
+    pillar: "definition_of_done",
+    regex:
+      /\b(?:\d+\s+(?:revision\s+rounds?|revisions?)|hand(?:ing)?\s?off\s+(?:the\s+)?source\s+code)\b/gi,
     summarize: (m) => `Handoff / done criteria: ${cleanSnippet(m)}`,
   },
 ];

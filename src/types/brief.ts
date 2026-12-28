@@ -141,6 +141,14 @@ export interface BriefFieldState {
   provenance: Provenance;
 }
 
+export interface FollowUpTurn {
+  id: string;
+  userText: string;
+  summary: string;
+  resolvedPillars: PillarId[];
+  timestamp: string;
+}
+
 export type ReplyTone = "friendly" | "direct" | "formal";
 
 export interface BriefReadyReport {
@@ -154,6 +162,7 @@ export interface BriefReadyReport {
   briefFields: Record<PillarId, BriefFieldState>;
   deliverablesChecklist: DeliverableItem[];
   clientQuestions: ClientQuestion[];
+  followUps?: FollowUpTurn[];
   truncatedWarning?: string;
   blockedHallucinationCount?: number;
   updatedAt: string;
