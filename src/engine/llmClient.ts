@@ -1,0 +1,201 @@
+import {
+  PILLAR_ORDER,
+  type ClientQuestion,
+  type DeliverableItem,
+  type ItemStatus,
+  type PillarId,
+  type ReviewItem,
+} from "../types/brief";
+
+export interface LlmExtractionResult {
+  title: string;
+  items: ReviewItem[];
+  deliverablesChecklist: DeliverableItem[];
+  clientQuestions: ClientQuestion[];
+}
+
+const VALID_PILLARS = new Set<string>(PILLAR_ORDER);
+const VALID_STATUS = new Set<string>(["confirmed", "unclear", "missing"]);
+const VALID_PRIORITY = new Set<string>(["blocker", "high", "optional"]);
+
+const SYSTEM_PROMPT = `You are BriefReady, an evidence-first project brief auditor.
+Given a pasted client project request, extract ONLY explicitly stated facts.
+Rules:
+1. NEVER invent pages, features, deadlines, tech stacks, budgets, or content ownership.
+2. Every item with status "confirmed" or "unclear" MUST include a "quote" that is an EXACT verbatim substring from the pasted text.
+3. Subjective or ambiguous terms (e.g., modern, simple, quickly, ASAP, affordable, like Notion, by next month, convert better) MUST be labeled "unclear" with a short "whyUnclear" explanation.
+4. Any of the 7 pillars without explicit client facts must have an item with status "missing".
+5. Pillars must be one of: goal, deliverables, features, content_assets, timeline, budget_constraints, definition_of_done.
+
+Return ONLY valid JSON matching this shape:
+{
+  "title": "Concise 2-5 word title",
+  "items": [
+    {
+      "pillar": "goal|deliverables|features|content_assets|timeline|budget_constraints|definition_of_done",
+      "status": "confirmed|unclear|missing",
+      "summary": "Short clear summary",
+      "quote": "EXACT verbatim substring from input (omit only for missing)",
+      "whyUnclear": "Required when status is unclear"
+    }
+  ],
+  "deliverables": [
+    { "text": "Deliverable", "confirmed": true, "quote": "exact quote" }
+  ],
+  "questions": [
+    { "priority": "blocker|high|optional", "question": "Specific client question", "pillar": "timeline" }
+  ]
+}`;
+
+function validateLlmPayload(raw: unknown): LlmExtractionResult {
+  if (!raw || typeof raw !== "object") {
+    throw new Error("Invalid LLM response: expected JSON object.");
+  }
+  const obj = raw as Record<string, unknown>;
+  const title =
+    typeof obj.title === "string" && obj.title.trim().length > 0
+      ? obj.title.trim().slice(0, 80)
+      : "Client Project Request";
+
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  if (rawItems.length === 0) {
+    throw new Error("Invalid LLM response: items array is empty.");
+  }
+
+  const items: ReviewItem[] = [];
+  rawItems.forEach((entry, idx) => {
+    if (!entry || typeof entry !== "object") return;
+    const rec = entry as Record<string, unknown>;
+    if (
+      typeof rec.pillar !== "string" ||
+      !VALID_PILLARS.has(rec.pillar) ||
+      typeof rec.status !== "string" ||
+      !VALID_STATUS.has(rec.status) ||
+      typeof rec.summary !== "string"
+    ) {
+      return;
+    }
+
+    const status = rec.status as ItemStatus;
+    items.push({
+      id: `llm-item-${idx + 1}`,
+      pillar: rec.pillar as PillarId,
+      status,
+      summary: rec.summary.trim(),
+      quote: typeof rec.quote === "string" ? rec.quote : undefined,
+      whyUnclear:
+        typeof rec.whyUnclear === "string" ? rec.whyUnclear.trim() : undefined,
+      provenance:
+        status === "missing" ? "system-missing" : "client-quoted",
+    });
+  });
+
+  if (items.length === 0) {
+    throw new Error("Invalid LLM response: no schema-valid review items.");
+  }
+
+  const rawDeliverables = Array.isArray(obj.deliverables) ? obj.deliverables : [];
+  const deliverablesChecklist: DeliverableItem[] = rawDeliverables
+    .map((entry, idx): DeliverableItem | null => {
+      if (!entry || typeof entry !== "object") return null;
+      const rec = entry as Record<string, unknown>;
+      if (typeof rec.text !== "string" || !rec.text.trim()) return null;
+      const confirmed = Boolean(rec.confirmed);
+      return {
+        id: `llm-del-${idx + 1}`,
+        text: rec.text.trim(),
+        confirmed,
+        done: false,
+        quote: typeof rec.quote === "string" ? rec.quote : undefined,
+        provenance: confirmed ? "client-quoted" : "system-missing",
+      };
+    })
+    .filter((d): d is DeliverableItem => d !== null);
+
+  const rawQuestions = Array.isArray(obj.questions) ? obj.questions : [];
+  const clientQuestions: ClientQuestion[] = rawQuestions
+    .map((entry, idx): ClientQuestion | null => {
+      if (!entry || typeof entry !== "object") return null;
+      const rec = entry as Record<string, unknown>;
+      if (typeof rec.question !== "string" || !rec.question.trim()) return null;
+      const priority =
+        typeof rec.priority === "string" && VALID_PRIORITY.has(rec.priority)
+          ? (rec.priority as ClientQuestion["priority"])
+          : "high";
+      const pillar =
+        typeof rec.pillar === "string" && VALID_PILLARS.has(rec.pillar)
+          ? rec.pillar
+          : undefined;
+      const linked = pillar
+        ? items.find((i) => i.pillar === pillar && i.status !== "confirmed")?.id ??
+          items[0].id
+        : items[0].id;
+      return {
+        id: `llm-q-${idx + 1}`,
+        priority,
+        question: rec.question.trim(),
+        linkedItemId: linked,
+        included: idx < 4,
+      };
+    })
+    .filter((q): q is ClientQuestion => q !== null);
+
+  return { title, items, deliverablesChecklist, clientQuestions };
+}
+
+export async function extractWithGemini(
+  inputText: string,
+  apiKey: string,
+  signal?: AbortSignal
+): Promise<LlmExtractionResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  const combinedSignal = signal ?? controller.signal;
+
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+      apiKey.trim()
+    )}`;
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: combinedSignal,
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: SYSTEM_PROMPT }],
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: `Client request:\n"""\n${inputText}\n"""` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.1,
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Gemini API returned HTTP ${response.status}.`);
+    }
+
+    const data = (await response.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+
+    const jsonText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!jsonText) {
+      throw new Error("Gemini API returned empty content.");
+    }
+
+    const parsed: unknown = JSON.parse(jsonText);
+    return validateLlmPayload(parsed);
+  } finally {
+    clearTimeout(timeout);
+  }
+}

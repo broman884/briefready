@@ -1,0 +1,204 @@
+import {
+  PILLAR_META,
+  PILLAR_ORDER,
+  type BriefFieldState,
+  type BriefReadyReport,
+  type ClientQuestion,
+  type DeliverableItem,
+  type PiiMaskResult,
+  type PillarId,
+  type ReviewItem,
+} from "../types/brief";
+import { analyzeDeterministic } from "./deterministic";
+import { extractWithGemini } from "./llmClient";
+import { maskPii, unmaskPii } from "./piiMasker";
+import { findQuoteSpan, verifyReviewItems } from "./quoteVerifier";
+
+export interface AnalyzeOptions {
+  maskPii: boolean;
+  geminiApiKey?: string;
+  preferLlm?: boolean;
+}
+
+export interface AnalyzeOutput {
+  report: BriefReadyReport;
+  piiResult: PiiMaskResult;
+  fallbackNotice?: string;
+}
+
+function buildBriefFields(items: ReviewItem[]): Record<PillarId, BriefFieldState> {
+  const fields = {} as Record<PillarId, BriefFieldState>;
+
+  for (const pillar of PILLAR_ORDER) {
+    const confirmed = items.filter(
+      (i) =>
+        i.pillar === pillar &&
+        i.status === "confirmed" &&
+        i.provenance === "client-quoted"
+    );
+
+    if (confirmed.length > 0) {
+      const uniqueQuotes = Array.from(
+        new Set(
+          confirmed
+            .map((c) => c.quote?.trim())
+            .filter((q): q is string => Boolean(q))
+        )
+      ).map((q) => q.charAt(0).toUpperCase() + q.slice(1));
+      fields[pillar] = {
+        value: uniqueQuotes.join(" · "),
+        provenance: "client-quoted",
+      };
+    } else {
+      fields[pillar] = {
+        value: "To be confirmed",
+        provenance: "system-missing",
+      };
+    }
+  }
+
+  return fields;
+}
+
+function ensureAllPillarsRepresented(items: ReviewItem[]): ReviewItem[] {
+  const result = [...items];
+  for (const pillar of PILLAR_ORDER) {
+    const hasConfirmed = result.some(
+      (i) => i.pillar === pillar && i.status === "confirmed"
+    );
+    const hasMissing = result.some(
+      (i) => i.pillar === pillar && i.status === "missing"
+    );
+    if (!hasConfirmed && !hasMissing) {
+      result.push({
+        id: `missing-${pillar}`,
+        pillar,
+        status: "missing",
+        summary: PILLAR_META[pillar].missingSummary,
+        provenance: "system-missing",
+      });
+    }
+  }
+  return result;
+}
+
+export async function analyzeRequest(
+  originalRequest: string,
+  options: AnalyzeOptions
+): Promise<AnalyzeOutput> {
+  const piiResult = options.maskPii
+    ? maskPii(originalRequest)
+    : { maskedText: originalRequest, matches: [], count: 0 };
+
+  const textForEngine = options.maskPii ? piiResult.maskedText : originalRequest;
+
+  let title: string;
+  let rawItems: ReviewItem[];
+  let rawDeliverables: DeliverableItem[];
+  let rawQuestions: ClientQuestion[];
+  let truncatedWarning: string | undefined;
+  let analysisMode: BriefReadyReport["analysisMode"] = "local-deterministic";
+  let fallbackNotice: string | undefined;
+
+  const canTryLlm =
+    Boolean(options.preferLlm) &&
+    Boolean(options.geminiApiKey && options.geminiApiKey.trim().length > 0) &&
+    Boolean(originalRequest.trim());
+
+  if (canTryLlm && options.geminiApiKey) {
+    try {
+      const llm = await extractWithGemini(textForEngine, options.geminiApiKey);
+      title = llm.title;
+      rawItems = llm.items;
+      rawDeliverables = llm.deliverablesChecklist;
+      rawQuestions = llm.clientQuestions;
+      analysisMode = "llm-verified";
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Unknown network or schema error";
+      fallbackNotice = `LLM extraction failed (${message}). Automatically fell back to 100% Local Deterministic Mode.`;
+      const local = analyzeDeterministic(originalRequest);
+      title = local.title;
+      rawItems = local.items;
+      rawDeliverables = local.deliverablesChecklist;
+      rawQuestions = local.clientQuestions;
+      truncatedWarning = local.truncatedWarning;
+      analysisMode = "local-deterministic";
+    }
+  } else {
+    const local = analyzeDeterministic(originalRequest);
+    title = local.title;
+    rawItems = local.items;
+    rawDeliverables = local.deliverablesChecklist;
+    rawQuestions = local.clientQuestions;
+    truncatedWarning = local.truncatedWarning;
+  }
+
+  // If LLM ran on masked text, unmask back to original before programmatic Quote Verification
+  if (analysisMode === "llm-verified" && options.maskPii && piiResult.matches.length > 0) {
+    title = unmaskPii(title, piiResult.matches);
+    rawItems = rawItems.map((item) => ({
+      ...item,
+      summary: unmaskPii(item.summary, piiResult.matches),
+      quote: item.quote ? unmaskPii(item.quote, piiResult.matches) : undefined,
+      whyUnclear: item.whyUnclear
+        ? unmaskPii(item.whyUnclear, piiResult.matches)
+        : undefined,
+    }));
+    rawDeliverables = rawDeliverables.map((d) => ({
+      ...d,
+      text: unmaskPii(d.text, piiResult.matches),
+      quote: d.quote ? unmaskPii(d.quote, piiResult.matches) : undefined,
+    }));
+    rawQuestions = rawQuestions.map((q) => ({
+      ...q,
+      question: unmaskPii(q.question, piiResult.matches),
+    }));
+  }
+
+  // Run mandatory programmatic Quote Verifier on every single item against originalRequest
+  const { items: verifiedItems, blockedCount } = verifyReviewItems(
+    originalRequest,
+    rawItems
+  );
+
+  // Verify deliverable quotes as well
+  const verifiedDeliverables: DeliverableItem[] = rawDeliverables.map((d) => {
+    if (!d.confirmed) return d;
+    const span = findQuoteSpan(originalRequest, d.quote);
+    if (!span) {
+      return {
+        ...d,
+        confirmed: false,
+        quote: undefined,
+        provenance: "unverified-ai" as const,
+      };
+    }
+    return {
+      ...d,
+      quote: span.exactText,
+      provenance: "client-quoted" as const,
+    };
+  });
+
+  const completeItems = ensureAllPillarsRepresented(verifiedItems);
+  const briefFields = buildBriefFields(completeItems);
+
+  const report: BriefReadyReport = {
+    id: `br-${Date.now().toString(36)}`,
+    title,
+    originalRequest,
+    analysisMode,
+    piiMasked: options.maskPii,
+    piiCount: piiResult.count,
+    items: completeItems,
+    briefFields,
+    deliverablesChecklist: verifiedDeliverables,
+    clientQuestions: rawQuestions,
+    truncatedWarning,
+    blockedHallucinationCount: blockedCount,
+    updatedAt: new Date().toISOString(),
+  };
+
+  return { report, piiResult, fallbackNotice };
+}
