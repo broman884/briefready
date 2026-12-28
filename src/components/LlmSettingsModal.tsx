@@ -69,7 +69,7 @@ export function LlmSettingsModal({
                   Analysis Engine
                 </h2>
                 <p className="mt-0.5 text-xs text-[#5C5951] dark:text-[#A39E93]">
-                  Gemini 2.5 via Firebase AI Logic runs by default — toggle Local Mode anytime.
+                  Gemini (gemini-3.5-flash-lite) via Firebase AI Logic runs by default — toggle Local Mode anytime.
                 </p>
               </div>
               <button
@@ -98,7 +98,7 @@ export function LlmSettingsModal({
                 />
                 <div>
                   <p className="text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
-                    Gemini 2.5 · Firebase AI Logic (Default)
+                    Gemini AI · Firebase AI Logic (Default)
                   </p>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-[#5C5951] dark:text-[#A39E93]">
                     Zero API key required. Every returned claim passes the

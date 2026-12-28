@@ -30,7 +30,7 @@ export function TopBar({
   const activeTag = hasApiKey
     ? "Custom Key"
     : analysisMode === "llm-verified"
-      ? "Verified"
+      ? "Live Verified"
       : isGeminiMode
         ? "Firebase AI"
         : "Offline";
@@ -63,8 +63,8 @@ export function TopBar({
               onClick={onToggleEngineMode}
               title={
                 isGeminiMode
-                  ? `Using Gemini 2.5 (${activeTag}) — click to switch to 100% Local Offline Mode`
-                  : "Using 100% Local Offline Mode — click to switch to Gemini 2.5 (Firebase AI Logic)"
+                  ? `Using Gemini 3.5 Flash-Lite (${activeTag}) — click to switch to 100% Local Offline Mode`
+                  : "Using 100% Local Offline Mode — click to switch to Gemini AI (Firebase AI Logic)"
               }
               aria-pressed={isGeminiMode}
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium text-[#181715] transition-colors hover:bg-[#F4F0E8] focus-visible:outline-2 focus-visible:outline-[#181715] dark:text-[#F5F2EB] dark:hover:bg-[#23211E]"
@@ -79,7 +79,7 @@ export function TopBar({
                 {isGeminiMode ? "Gemini" : "Local"}
               </span>
               <span className="hidden sm:inline">
-                {isGeminiMode ? "Gemini 2.5" : "Local Mode"}
+                {isGeminiMode ? "Gemini AI" : "Local Mode"}
               </span>
             </button>
             <button

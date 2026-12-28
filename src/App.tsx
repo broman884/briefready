@@ -102,7 +102,7 @@ export default function App() {
     }
   });
 
-  // Default to Gemini 2.5 via Firebase AI Logic; user can toggle Local Mode in 1 click
+  // Default to Gemini AI via Firebase AI Logic; user can toggle Local Mode in 1 click
   const [preferLlm, setPreferLlm] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_ENGINE_KEY);
@@ -288,7 +288,7 @@ export default function App() {
       setPreferLlm(nextPreferLlm);
       showToast(
         nextPreferLlm
-          ? "Switched to Gemini 2.5 (Firebase AI Logic + Quote Verifier)."
+          ? "Switched to Gemini AI (Firebase AI Logic + Quote Verifier)."
           : "Switched to 100% Local Offline Mode."
       );
     },
@@ -311,8 +311,8 @@ export default function App() {
     showToast(
       nextPreferLlm
         ? nextKey
-          ? "Gemini 2.5 enabled with your custom API key (+ Quote Verifier)."
-          : "Gemini 2.5 enabled via Firebase AI Logic (+ Quote Verifier)."
+          ? "Gemini AI enabled with your custom API key (+ Quote Verifier)."
+          : "Gemini AI enabled via Firebase AI Logic (+ Quote Verifier)."
         : "Switched to 100% Local Offline Mode."
     );
   };
@@ -537,8 +537,14 @@ export default function App() {
                   value: restoredVal,
                   provenance: "user-edited",
                 };
+                const resolvedIds = new Set<string>([`missing-${pillar}`]);
+                for (const item of prev.items) {
+                  if (item.pillar === pillar && item.status !== "confirmed") {
+                    resolvedIds.add(item.id);
+                  }
+                }
                 for (const q of nextQuestions) {
-                  if (q.linkedItemId === `missing-${pillar}`) {
+                  if (resolvedIds.has(q.linkedItemId)) {
                     q.included = false;
                   }
                 }

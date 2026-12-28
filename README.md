@@ -17,7 +17,7 @@ BriefReady turns one raw, pasted client project request (WhatsApp, Slack, DM, or
    - Every `Confirmed` and `Unclear` item must exist verbatim inside the original pasted request (exact substring first, smart-quote/whitespace-normalized offset mapping second).
    - Paraphrased or missing-quote claims are blocked from `Confirmed` and downgraded to `unclear` with provenance `unverified-ai`.
    - Includes a live **`Run Hallucination Check`** button inside *Audit & Gaps* proving the guardrail in real time.
-   - Optional Gemini 2.5 Flash structured JSON mode (session-only user key inside Settings) with automatic graceful fallback to offline deterministic analysis.
+   - Default **Gemini AI (`gemini-3.5-flash-lite`)** via Firebase AI Logic structured JSON mode with a **1-click Local Offline Mode toggle**, optional session-only custom API key inside Settings, and automatic graceful fallback to offline deterministic analysis.
 3. **Interactive Scope Tree & Graph View *(Improvement #2)*:**
    - Collapsible horizontal SVG tree mapping **Client Request → 7 Core Pillars → Leaf Evidence Nodes**.
    - Color-independent **tri-cue accessibility** (color + icon + border style): Solid Green (`✓ Confirmed`), Dashed Amber (`? Unclear`), Dotted Hollow Red (`! Missing`), plus Indigo badge for `Edited by you`.
@@ -61,7 +61,7 @@ src/
 ```bash
 npm install
 npm run dev      # Start local Vite dev server
-npm test         # Run Vitest unit tests (17/17 passing)
+npm test         # Run Vitest unit tests (27/27 passing)
 npm run build    # TypeScript strict check + production bundle in dist/
 ```
 
@@ -82,7 +82,7 @@ npx firebase-tools@latest deploy --only hosting
 - **Open-Source Libraries:** React 19, Vite 6, TypeScript 5.8, Tailwind CSS 4, `framer-motion`, `lucide-react`, Vitest 3.
 - **Design & UI Inspiration:** **Google Stitch** (project `projects/4485363738355708910`, screen `50dd4c312cf942a28b71a19562c327de` — *Editorial Ink & Paper* design system with `Newsreader`, `Inter`, and `JetBrains Mono`; earlier iteration explored in `projects/7408909472167751851`), Figma (read-only View seat). Note: **Mobbin** required a paid plan, so it was not used.
 - **AI-Assisted Development:** Google Antigravity, Claude Code.
-- **Optional AI API:** **Google Gemini 2.5 Flash** via **Firebase AI Logic (`firebase/ai`, `GoogleAIBackend`)** as the **default live mode** (zero API key required), with a **1-click toggle to 100% Local Offline Mode** and automatic fallback on any network/provisioning error. *(Production hardening recommendation: enable Firebase App Check with reCAPTCHA Enterprise on `briefready-gnd`.)*
+- **Optional AI API:** **Google Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`)** via **Firebase AI Logic (`firebase/ai`, `GoogleAIBackend`)** as the **default live mode** (zero API key required), with a **1-click toggle to 100% Local Offline Mode** and automatic fallback on any network/provisioning error. *(Production hardening recommendation: enable Firebase App Check with reCAPTCHA Enterprise on `briefready-gnd`.)*
 - **Hosting:** Firebase Hosting (static SPA, no database or auth required).
 
 ---

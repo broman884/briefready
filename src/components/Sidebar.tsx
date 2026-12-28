@@ -287,8 +287,8 @@ function SidebarBody({
             onClick={() => onSetEngineMode(isLlmActive ? "local" : "gemini")}
             title={
               isLlmActive
-                ? "Gemini 2.5 (Firebase AI Logic) — click to switch to Local Mode"
-                : "Local Offline Mode — click to switch to Gemini 2.5"
+                ? "Gemini AI (Firebase AI Logic) — click to switch to Local Mode"
+                : "Local Offline Mode — click to switch to Gemini AI"
             }
             aria-label={
               isLlmActive

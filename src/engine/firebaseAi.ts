@@ -12,6 +12,8 @@ import {
 
 // Public Firebase client configuration for project `briefready-gnd`.
 // Overridable via VITE_FIREBASE_* environment variables when desired.
+export const FIREBASE_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
 const DEFAULT_FIREBASE_CONFIG: FirebaseOptions = {
   projectId: "briefready-gnd",
   appId: "1:595036076889:web:a33c0b53209c6510c3ea48",
@@ -86,7 +88,7 @@ export async function extractWithFirebaseAi(
 ): Promise<LlmExtractionResult> {
   const ai = getAiService();
   const model = getGenerativeModel(ai, {
-    model: "gemini-2.5-flash",
+    model: FIREBASE_GEMINI_MODEL,
     systemInstruction: BRIEFREADY_SYSTEM_PROMPT,
     generationConfig: {
       responseMimeType: "application/json",
@@ -115,7 +117,7 @@ export async function refineWithFirebaseAi(
 ): Promise<LlmFollowUpResult> {
   const ai = getAiService();
   const model = getGenerativeModel(ai, {
-    model: "gemini-2.5-flash",
+    model: FIREBASE_GEMINI_MODEL,
     systemInstruction: BRIEFREADY_FOLLOWUP_PROMPT,
     generationConfig: {
       responseMimeType: "application/json",
