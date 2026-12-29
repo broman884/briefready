@@ -14,7 +14,7 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
-import { QUICK_PROMPTS, QUICK_SUGGESTIONS } from "../data/quickSuggestions";
+import { getQuickSuggestionsForRequest } from "../data/quickSuggestions";
 import {
   HARD_LENGTH_CAP,
   SOFT_LENGTH_WARNING,
@@ -245,6 +245,11 @@ export function ChatThread({
       ),
     [readiness.pillarStates]
   );
+  const domainQuick = useMemo(
+    () => getQuickSuggestionsForRequest(report.originalRequest),
+    [report.originalRequest]
+  );
+
   const visibleGaps = unresolvedPillars.slice(0, 4);
   const remainingGapCount = Math.max(
     0,
@@ -819,7 +824,11 @@ export function ChatThread({
                             {visibleGaps.map((pillar) => {
                               const st = readiness.pillarStates[pillar];
                               const isUnclear = st === "unclear";
-                              const options = QUICK_SUGGESTIONS[pillar];
+                              const aiOptions = report.quickPicks?.[pillar];
+                              const options =
+                                aiOptions && aiOptions.length > 0
+                                  ? aiOptions
+                                  : domainQuick.suggestions[pillar];
                               return (
                                 <motion.div
                                   key={pillar}
@@ -843,7 +852,7 @@ export function ChatThread({
                                         aria-hidden="true"
                                       />
                                       <span className="text-[13px] font-medium text-[#181715] dark:text-[#F5F2EB]">
-                                        {QUICK_PROMPTS[pillar]}
+                                        {domainQuick.prompts[pillar]}
                                       </span>
                                     </div>
                                     <div className="flex flex-wrap gap-1.5 pl-3.5">

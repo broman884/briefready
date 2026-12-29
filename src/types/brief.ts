@@ -162,6 +162,7 @@ export interface BriefReadyReport {
   briefFields: Record<PillarId, BriefFieldState>;
   deliverablesChecklist: DeliverableItem[];
   clientQuestions: ClientQuestion[];
+  quickPicks?: Partial<Record<PillarId, string[]>>;
   followUps?: FollowUpTurn[];
   truncatedWarning?: string;
   blockedHallucinationCount?: number;

@@ -12,6 +12,7 @@ export interface LlmExtractionResult {
   items: ReviewItem[];
   deliverablesChecklist: DeliverableItem[];
   clientQuestions: ClientQuestion[];
+  quickPicks?: Partial<Record<PillarId, string[]>>;
 }
 
 export interface LlmFollowUpResult {
@@ -32,6 +33,7 @@ Rules:
 3. Subjective or ambiguous terms (e.g., modern, simple, quickly, ASAP, affordable, like Notion, by next month, convert better) MUST be labeled "unclear" with a short "whyUnclear" explanation.
 4. Any of the 7 pillars without explicit client facts must have an item with status "missing".
 5. Pillars must be one of: goal, deliverables, features, content_assets, timeline, budget_constraints, definition_of_done.
+6. Include "quickPicks": for each missing or unclear pillar, suggest exactly 3 concise, concrete options (max 55 chars each) tailored specifically to THIS project's actual domain (e.g., engine/art/levels/combat for a game, platforms/screens for a mobile app, pages/CMS for a website). Never suggest website-only options for non-website projects.
 
 Return ONLY valid JSON matching this shape:
 {
@@ -50,7 +52,10 @@ Return ONLY valid JSON matching this shape:
   ],
   "questions": [
     { "priority": "blocker|high|optional", "question": "Specific client question", "pillar": "timeline" }
-  ]
+  ],
+  "quickPicks": {
+    "timeline": ["Option 1", "Option 2", "Option 3"]
+  }
 }`;
 
 export const BRIEFREADY_FOLLOWUP_PROMPT = `You are BriefReady refining an existing project brief from a user's follow-up note or pasted client reply.
@@ -162,7 +167,27 @@ export function validateLlmPayload(raw: unknown): LlmExtractionResult {
     })
     .filter((q): q is ClientQuestion => q !== null);
 
-  return { title, items, deliverablesChecklist, clientQuestions };
+  const quickPicks: Partial<Record<PillarId, string[]>> = {};
+  if (obj.quickPicks && typeof obj.quickPicks === "object") {
+    for (const [k, v] of Object.entries(obj.quickPicks as Record<string, unknown>)) {
+      if (!VALID_PILLARS.has(k) || !Array.isArray(v)) continue;
+      const cleaned = v
+        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        .map((s) => s.trim().slice(0, 72))
+        .slice(0, 3);
+      if (cleaned.length >= 2) {
+        quickPicks[k as PillarId] = cleaned;
+      }
+    }
+  }
+
+  return {
+    title,
+    items,
+    deliverablesChecklist,
+    clientQuestions,
+    quickPicks: Object.keys(quickPicks).length > 0 ? quickPicks : undefined,
+  };
 }
 
 export function validateFollowUpPayload(raw: unknown): LlmFollowUpResult {

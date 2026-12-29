@@ -121,6 +121,7 @@ export async function analyzeRequest(
   let rawItems: ReviewItem[];
   let rawDeliverables: DeliverableItem[];
   let rawQuestions: ClientQuestion[];
+  let rawQuickPicks: Partial<Record<PillarId, string[]>> | undefined;
   let truncatedWarning: string | undefined;
   let analysisMode: BriefReadyReport["analysisMode"] = "local-deterministic";
   let fallbackNotice: string | undefined;
@@ -138,6 +139,7 @@ export async function analyzeRequest(
         rawItems = llm.items;
         rawDeliverables = llm.deliverablesChecklist;
         rawQuestions = llm.clientQuestions;
+        rawQuickPicks = llm.quickPicks;
         analysisMode = "llm-verified";
       } else if (options.useFirebaseAi !== false) {
         // Dynamic import keeps Node unit tests clean when preferLlm is false
@@ -152,6 +154,7 @@ export async function analyzeRequest(
         rawItems = llm.items;
         rawDeliverables = llm.deliverablesChecklist;
         rawQuestions = llm.clientQuestions;
+        rawQuickPicks = llm.quickPicks;
         analysisMode = "llm-verified";
       } else {
         throw new Error("No LLM backend enabled.");
@@ -195,6 +198,17 @@ export async function analyzeRequest(
       ...q,
       question: unmaskPii(q.question, piiResult.matches),
     }));
+    if (rawQuickPicks) {
+      const unmasked: Partial<Record<PillarId, string[]>> = {};
+      for (const [k, list] of Object.entries(rawQuickPicks)) {
+        if (Array.isArray(list)) {
+          unmasked[k as PillarId] = list.map((s) =>
+            unmaskPii(s, piiResult.matches)
+          );
+        }
+      }
+      rawQuickPicks = unmasked;
+    }
   }
 
   // Run mandatory programmatic Quote Verifier on every single item against originalRequest
@@ -237,6 +251,7 @@ export async function analyzeRequest(
     briefFields,
     deliverablesChecklist: verifiedDeliverables,
     clientQuestions: rawQuestions,
+    quickPicks: rawQuickPicks,
     truncatedWarning,
     blockedHallucinationCount: blockedCount,
     updatedAt: new Date().toISOString(),

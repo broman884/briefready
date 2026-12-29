@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getQuickSuggestionsForRequest } from "../data/quickSuggestions";
 import { analyzeRequest } from "../engine/analyzer";
 
 describe("analyzer fallback & modes", () => {
@@ -35,5 +36,26 @@ describe("analyzer fallback & modes", () => {
       .map((i) => `${i.pillar}|${i.quote!.trim().toLowerCase()}`);
     expect(new Set(unclearQuotes).size).toBe(unclearQuotes.length);
     expect(report.originalRequest).toContain("<script>alert('xss')</script>");
+  });
+
+  it("tailors quick-pick options to game and general domains instead of website-only chips", () => {
+    const game = getQuickSuggestionsForRequest(
+      "I want to make a game where we travel between worlds(3D & 2D) and fight like mertovina games"
+    );
+    expect(game.domain).toBe("game");
+    expect(game.suggestions.features.join(" ").toLowerCase()).not.toContain(
+      "contact form"
+    );
+    expect(game.suggestions.features.join(" ").toLowerCase()).not.toContain(
+      "cms"
+    );
+
+    const general = getQuickSuggestionsForRequest(
+      "Build a custom wooden dining table for six people"
+    );
+    expect(general.domain).toBe("general");
+    expect(general.suggestions.features.join(" ").toLowerCase()).not.toContain(
+      "cms"
+    );
   });
 });
