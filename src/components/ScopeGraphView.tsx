@@ -20,6 +20,7 @@ import {
   buildMermaidGraph,
   buildStandaloneSvg,
 } from "../engine/graphExporter";
+import { copyTextSafely } from "../utils/clipboard";
 import {
   PILLAR_META,
   PILLAR_ORDER,
@@ -90,24 +91,6 @@ function formatProvenance(provenance: Provenance): string {
   }
 }
 
-function fallbackCopyText(text: string): boolean {
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    ta.style.pointerEvents = "none";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    ta.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
 function statusHex(
   kind: "confirmed" | "user-edited" | "unclear" | "missing",
   darkMode: boolean
@@ -133,6 +116,9 @@ export function ScopeGraphView({
   onJumpToBrief,
 }: ScopeGraphViewProps) {
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [fitToWidth, setFitToWidth] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 640 : true
+  );
   const [hoveredLeafId, setHoveredLeafId] = useState<string | null>(null);
   const [hoveredPillar, setHoveredPillar] = useState<PillarId | null>(null);
   const [mermaidCopied, setMermaidCopied] = useState(false);
@@ -166,12 +152,17 @@ export function ScopeGraphView({
   const groupedByPillar = useMemo(() => {
     const map = {} as Record<PillarId, ReviewItem[]>;
     for (const p of PILLAR_ORDER) {
-      map[p] = report.items.filter(
-        (i) => i.pillar === p && (filter === "all" || i.status === filter)
-      );
+      const settledByUser = readiness.pillarStates[p] === "user-edited";
+      map[p] = report.items.filter((i) => {
+        if (i.pillar !== p) return false;
+        if (i.status === "missing" && settledByUser && filter === "missing") {
+          return false;
+        }
+        return filter === "all" || i.status === filter;
+      });
     }
     return map;
-  }, [report.items, filter]);
+  }, [report.items, filter, readiness.pillarStates]);
 
   const layout = useMemo(() => {
     let cursorY = TOP_PAD;
@@ -377,13 +368,7 @@ export function ScopeGraphView({
 
   const handleCopyMermaid = async () => {
     const mermaid = buildMermaidGraph(report);
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(mermaid);
-      copied = true;
-    } catch {
-      copied = fallbackCopyText(mermaid);
-    }
+    const copied = await copyTextSafely(mermaid);
     if (copied) {
       setMermaidCopied(true);
       if (mermaidTimerRef.current !== null) {
@@ -401,9 +386,13 @@ export function ScopeGraphView({
       all: report.items.length,
       confirmed: report.items.filter((i) => i.status === "confirmed").length,
       unclear: report.items.filter((i) => i.status === "unclear").length,
-      missing: report.items.filter((i) => i.status === "missing").length,
+      missing: report.items.filter(
+        (i) =>
+          i.status === "missing" &&
+          readiness.pillarStates[i.pillar] !== "user-edited"
+      ).length,
     }),
-    [report.items]
+    [report.items, readiness.pillarStates]
   );
 
   const filterDefs: Array<{
@@ -590,6 +579,24 @@ export function ScopeGraphView({
               <span>Collapse</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setFitToWidth((v) => !v)}
+              aria-pressed={fitToWidth}
+              title={
+                fitToWidth
+                  ? "Switch to 100% scrollable size"
+                  : "Fit entire scope graph to panel width"
+              }
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#181715] dark:focus-visible:outline-[#F5F2EB] ${
+                fitToWidth
+                  ? "bg-[#F4F0E8] text-[#181715] dark:bg-[#23211E] dark:text-[#F5F2EB]"
+                  : "text-[#5C5951] hover:bg-[#F4F0E8] hover:text-[#181715] dark:text-[#A39E93] dark:hover:bg-[#23211E] dark:hover:text-[#F5F2EB]"
+              }`}
+            >
+              <span>{fitToWidth ? "Fit" : "100%"}</span>
+            </button>
+
             <span
               className="mx-0.5 hidden h-4 w-px bg-[#EAE4D9] sm:inline-block dark:bg-[#2F2C27]"
               aria-hidden="true"
@@ -670,10 +677,10 @@ export function ScopeGraphView({
               type="button"
               onClick={handleCopyMermaid}
               title="Copy Mermaid flowchart LR diagram to clipboard"
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#181715] dark:focus-visible:outline-[#F5F2EB] ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#181715] dark:focus-visible:outline-[#F5F2EB] ${
                 mermaidCopied
-                  ? "bg-[#047857] text-[#FCFAF7] dark:bg-[#10B981] dark:text-[#141312]"
-                  : "bg-[#181715] text-[#FCFAF7] hover:bg-[#2C2A26] dark:bg-[#F5F2EB] dark:text-[#141312] dark:hover:bg-[#E7E2D8]"
+                  ? "border-[#10B981]/50 bg-[#10B981]/12 text-[#047857] dark:border-[#10B981]/50 dark:bg-[#10B981]/18 dark:text-[#6EE7B7]"
+                  : "border-[#EAE4D9] bg-[#FFFFFF] text-[#181715] hover:bg-[#F4F0E8] dark:border-[#2F2C27] dark:bg-[#23211E] dark:text-[#F5F2EB] dark:hover:bg-[#2C2A26]"
               }`}
             >
               <AnimatePresence mode="wait" initial={false}>
@@ -733,11 +740,16 @@ export function ScopeGraphView({
           ) : (
             <svg
               viewBox={`0 0 ${layout.width} ${layout.height}`}
-              width={layout.width}
-              height={layout.height}
+              width={fitToWidth ? "100%" : layout.width}
+              height={fitToWidth ? undefined : layout.height}
+              preserveAspectRatio={fitToWidth ? "xMidYMin meet" : undefined}
               role="img"
               aria-label="Interactive Scope Tree and Execution Graph mapping client request to 7 core brief pillars and verified evidence nodes"
-              className="mx-auto block max-w-none select-none"
+              className={
+                fitToWidth
+                  ? "mx-auto block h-auto w-full select-none"
+                  : "mx-auto block max-w-none select-none"
+              }
             >
               {/* Edges: Root -> Pillars (draw smoothly after root springs in) */}
               <g aria-hidden="true">

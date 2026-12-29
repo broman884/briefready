@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, Download, Shield, Terminal } from "lucide-react";
 import { formatAgentMd } from "../engine/exporters";
+import { copyTextSafely } from "../utils/clipboard";
 import type { BriefReadyReport } from "../types/brief";
 
 export interface AgentMdExportProps {
@@ -55,12 +56,10 @@ export function AgentMdExport({ report, defaultMaskPii }: AgentMdExportProps) {
   const lineCount = useMemo(() => markdown.split("\n").length, [markdown]);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(markdown);
+    const ok = await copyTextSafely(markdown);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
     }
   };
 

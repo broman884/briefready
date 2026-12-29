@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { formatClientReply } from "../engine/exporters";
+import { copyTextSafely } from "../utils/clipboard";
 import type { BriefReadyReport, ReplyTone } from "../types/brief";
 
 export interface ClientQuestionsProps {
@@ -121,12 +122,10 @@ export function ClientQuestions({
   const replyText = formatClientReply(report, tone);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(replyText);
+    const ok = await copyTextSafely(replyText);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
     }
   };
 
@@ -242,7 +241,7 @@ export function ClientQuestions({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                          <div className="flex items-center gap-0.5 opacity-65 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
                             <button
                               type="button"
                               disabled={idx === 0}

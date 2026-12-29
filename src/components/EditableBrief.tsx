@@ -22,6 +22,7 @@ import {
   buildMermaidGraph,
   buildStandaloneSvg,
 } from "../engine/graphExporter";
+import { copyTextSafely } from "../utils/clipboard";
 import {
   PILLAR_META,
   PILLAR_ORDER,
@@ -32,6 +33,7 @@ import {
 
 export interface EditableBriefProps {
   report: BriefReadyReport;
+  darkMode?: boolean;
   onUpdateField: (pillar: PillarId, value: string) => void;
   onRevertField: (pillar: PillarId) => void;
   onToggleDeliverable: (id: string) => void;
@@ -241,6 +243,7 @@ function InlineDeliverableRow({
 
 export function EditableBrief({
   report,
+  darkMode = false,
   onUpdateField,
   onRevertField,
   onToggleDeliverable,
@@ -281,12 +284,10 @@ export function EditableBrief({
         : kind === "md"
           ? formatMarkdownBrief(report)
           : buildMermaidGraph(report);
-    try {
-      await navigator.clipboard.writeText(content);
+    const ok = await copyTextSafely(content);
+    if (ok) {
       setCopiedType(kind);
       setTimeout(() => setCopiedType(null), 2000);
-    } catch {
-      // Clipboard blocked
     }
   };
 
@@ -304,7 +305,7 @@ export function EditableBrief({
   };
 
   const handleDownloadSvg = () => {
-    const svg = buildStandaloneSvg(report, false);
+    const svg = buildStandaloneSvg(report, darkMode);
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

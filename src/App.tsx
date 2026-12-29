@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowUp,
+  CheckCircle2,
   FileEdit,
   FileText,
   GitFork,
@@ -142,12 +143,16 @@ export default function App() {
   // Default to pure, airy editorial AI Chat (Canvas opens on demand)
   const [artifactOpen, setArtifactOpen] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isRefining, setIsRefining] = useState(false);
   const [auditStep, setAuditStep] = useState(0);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [highlightedQuestionId, setHighlightedQuestionId] = useState<
     string | null
   >(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    variant: "info" | "warning";
+  } | null>(null);
   const canvasRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -204,15 +209,18 @@ export default function App() {
       : { maskedText: text, matches: [], count: 0 };
   }, [report, draftInput, maskPiiEnabled]);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((cur) => (cur === msg ? null : cur));
-    }, 5000);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, variant: "info" | "warning" = "info") => {
+      setToast({ message: msg, variant });
+      setTimeout(() => {
+        setToast((cur) => (cur?.message === msg ? null : cur));
+      }, 5000);
+    },
+    []
+  );
 
   const runAnalysis = useCallback(
-    async (text: string) => {
+    async (text: string, replaceReportId?: string) => {
       if (!text.trim()) return;
       setIsAnalyzing(true);
       setAuditStep(0);
@@ -231,17 +239,22 @@ export default function App() {
           // Snappy 3-step audit ticker (~380ms)
           new Promise((resolve) => setTimeout(resolve, 380)),
         ]);
-        setReport(result.report);
+        const nextReport = replaceReportId
+          ? { ...result.report, id: replaceReportId }
+          : result.report;
+        setReport(nextReport);
         setRecentReports((prev) => {
-          const filtered = prev.filter((r) => r.id !== result.report.id);
-          return [result.report, ...filtered].slice(0, MAX_RECENT_REPORTS);
+          const filtered = prev.filter(
+            (r) => r.id !== nextReport.id && r.id !== replaceReportId
+          );
+          return [nextReport, ...filtered].slice(0, MAX_RECENT_REPORTS);
         });
         setDraftInput("");
         // Open in pure centered editorial chat by default; Canvas opens on demand
         setArtifactOpen(false);
         setActiveArtifactTab("brief");
         if (result.fallbackNotice) {
-          showToast(result.fallbackNotice);
+          showToast(result.fallbackNotice, "warning");
         }
       } finally {
         window.clearTimeout(t1);
@@ -509,117 +522,121 @@ export default function App() {
 
   const handleSubmitFollowUp = useCallback(async () => {
     const trimmed = draftInput.trim();
-    if (!trimmed || !report) return;
+    if (!trimmed || !report || isRefining) return;
     setDraftInput("");
-
-    if (preferLlm && !geminiApiKey.trim()) {
-      try {
-        const pii = maskPiiEnabled
-          ? maskPiiFn(trimmed)
-          : { maskedText: trimmed, matches: [], count: 0 };
-        const { refineWithFirebaseAi, isFirebaseAiConfigured } = await import(
-          "./engine/firebaseAi"
-        );
-        if (isFirebaseAiConfigured()) {
-          const aiRes = await refineWithFirebaseAi(report, pii.maskedText);
-          const resolvedPillars = PILLAR_ORDER.filter((p) =>
-            Boolean(aiRes.updates[p])
+    setIsRefining(true);
+    try {
+      if (preferLlm && !geminiApiKey.trim()) {
+        try {
+          const pii = maskPiiEnabled
+            ? maskPiiFn(trimmed)
+            : { maskedText: trimmed, matches: [], count: 0 };
+          const { refineWithFirebaseAi, isFirebaseAiConfigured } = await import(
+            "./engine/firebaseAi"
           );
-          if (resolvedPillars.length > 0) {
-            setReport((prev) => {
-              if (!prev) return prev;
-              const nextFields = { ...prev.briefFields };
-              const nextQuestions = prev.clientQuestions.map((q) => ({ ...q }));
-              for (const pillar of resolvedPillars) {
-                const rawVal = aiRes.updates[pillar]!;
-                const restoredVal = unmaskPii(rawVal, pii.matches);
-                nextFields[pillar] = {
-                  value: restoredVal,
-                  provenance: "user-edited",
-                };
-                const resolvedIds = new Set<string>([`missing-${pillar}`]);
-                for (const item of prev.items) {
-                  if (item.pillar === pillar && item.status !== "confirmed") {
-                    resolvedIds.add(item.id);
-                  }
-                }
-                for (const q of nextQuestions) {
-                  if (resolvedIds.has(q.linkedItemId)) {
-                    q.included = false;
-                  }
-                }
-              }
-              const nextDel = [...prev.deliverablesChecklist];
-              for (const dText of aiRes.deliverables) {
-                const restored = unmaskPii(dText, pii.matches);
-                if (
-                  !nextDel.some(
-                    (d) => d.text.toLowerCase() === restored.toLowerCase()
-                  )
-                ) {
-                  nextDel.push({
-                    id: `del-fu-${Date.now().toString(36)}-${nextDel.length}`,
-                    text: restored,
-                    confirmed: false,
-                    done: false,
+          if (isFirebaseAiConfigured()) {
+            const aiRes = await refineWithFirebaseAi(report, pii.maskedText);
+            const resolvedPillars = PILLAR_ORDER.filter((p) =>
+              Boolean(aiRes.updates[p])
+            );
+            if (resolvedPillars.length > 0) {
+              setReport((prev) => {
+                if (!prev) return prev;
+                const nextFields = { ...prev.briefFields };
+                const nextQuestions = prev.clientQuestions.map((q) => ({ ...q }));
+                for (const pillar of resolvedPillars) {
+                  const rawVal = aiRes.updates[pillar]!;
+                  const restoredVal = unmaskPii(rawVal, pii.matches);
+                  nextFields[pillar] = {
+                    value: restoredVal,
                     provenance: "user-edited",
-                  });
+                  };
+                  const resolvedIds = new Set<string>([`missing-${pillar}`]);
+                  for (const item of prev.items) {
+                    if (item.pillar === pillar && item.status !== "confirmed") {
+                      resolvedIds.add(item.id);
+                    }
+                  }
+                  for (const q of nextQuestions) {
+                    if (resolvedIds.has(q.linkedItemId)) {
+                      q.included = false;
+                    }
+                  }
                 }
-              }
-              const settled = PILLAR_ORDER.filter((p) => {
-                const f = nextFields[p];
-                return (
-                  f.value.trim().length > 0 &&
-                  f.value.trim().toLowerCase() !== "to be confirmed"
+                const nextDel = [...prev.deliverablesChecklist];
+                for (const dText of aiRes.deliverables) {
+                  const restored = unmaskPii(dText, pii.matches);
+                  if (
+                    !nextDel.some(
+                      (d) => d.text.toLowerCase() === restored.toLowerCase()
+                    )
+                  ) {
+                    nextDel.push({
+                      id: `del-fu-${Date.now().toString(36)}-${nextDel.length}`,
+                      text: restored,
+                      confirmed: false,
+                      done: false,
+                      provenance: "user-edited",
+                    });
+                  }
+                }
+                const settled = PILLAR_ORDER.filter((p) => {
+                  const f = nextFields[p];
+                  return (
+                    f.value.trim().length > 0 &&
+                    f.value.trim().toLowerCase() !== "to be confirmed"
+                  );
+                }).length;
+                const labels = resolvedPillars
+                  .map((p) => PILLAR_META[p].shortLabel)
+                  .join(", ");
+                const summary =
+                  aiRes.summary ||
+                  `Updated ${resolvedPillars.length} pillar${
+                    resolvedPillars.length === 1 ? "" : "s"
+                  } (${labels}) — now ${settled}/7 settled.`;
+                const next: BriefReadyReport = {
+                  ...prev,
+                  briefFields: nextFields,
+                  deliverablesChecklist: nextDel,
+                  clientQuestions: nextQuestions,
+                  followUps: [
+                    ...(prev.followUps ?? []),
+                    {
+                      id: `fu-${Date.now().toString(36)}`,
+                      userText: trimmed,
+                      summary,
+                      resolvedPillars,
+                      timestamp: new Date().toISOString(),
+                    },
+                  ],
+                  updatedAt: new Date().toISOString(),
+                };
+                setRecentReports((history) =>
+                  history.map((item) => (item.id === next.id ? next : item))
                 );
-              }).length;
-              const labels = resolvedPillars
-                .map((p) => PILLAR_META[p].shortLabel)
-                .join(", ");
-              const summary =
-                aiRes.summary ||
-                `Updated ${resolvedPillars.length} pillar${
-                  resolvedPillars.length === 1 ? "" : "s"
-                } (${labels}) — now ${settled}/7 settled.`;
-              const next: BriefReadyReport = {
-                ...prev,
-                briefFields: nextFields,
-                deliverablesChecklist: nextDel,
-                clientQuestions: nextQuestions,
-                followUps: [
-                  ...(prev.followUps ?? []),
-                  {
-                    id: `fu-${Date.now().toString(36)}`,
-                    userText: trimmed,
-                    summary,
-                    resolvedPillars,
-                    timestamp: new Date().toISOString(),
-                  },
-                ],
-                updatedAt: new Date().toISOString(),
-              };
-              setRecentReports((history) =>
-                history.map((item) => (item.id === next.id ? next : item))
-              );
-              return next;
-            });
-            return;
+                return next;
+              });
+              return;
+            }
           }
+        } catch {
+          // Fall through silently to deterministic follow-up parser
         }
-      } catch {
-        // Fall through silently to deterministic follow-up parser
       }
-    }
 
-    setReport((prev) => {
-      if (!prev) return prev;
-      const { report: next } = applyFollowUpMessage(prev, trimmed);
-      setRecentReports((history) =>
-        history.map((item) => (item.id === next.id ? next : item))
-      );
-      return next;
-    });
-  }, [draftInput, report, preferLlm, geminiApiKey, maskPiiEnabled]);
+      setReport((prev) => {
+        if (!prev) return prev;
+        const { report: next } = applyFollowUpMessage(prev, trimmed);
+        setRecentReports((history) =>
+          history.map((item) => (item.id === next.id ? next : item))
+        );
+        return next;
+      });
+    } finally {
+      setIsRefining(false);
+    }
+  }, [draftInput, report, preferLlm, geminiApiKey, maskPiiEnabled, isRefining]);
 
   const artifactTabs: Array<{
     id: ArtifactTabId;
@@ -697,7 +714,7 @@ export default function App() {
 
           {/* Subtle Toast */}
           <AnimatePresence>
-            {toastMessage && (
+            {toast && (
               <motion.div
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -706,19 +723,36 @@ export default function App() {
                 aria-live="polite"
                 className="mx-auto mt-1.5 w-full max-w-[740px] shrink-0 px-4"
               >
-                <div className="flex items-center justify-between gap-2 rounded-xl border-l-2 border-[#D97706] bg-[#D97706]/10 px-4 py-2 text-xs font-medium text-[#92400E] dark:text-[#FCD34D]">
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-xl border-l-2 px-4 py-2 text-xs font-medium ${
+                    toast.variant === "warning"
+                      ? "border-[#D97706] bg-[#D97706]/10 text-[#92400E] dark:text-[#FCD34D]"
+                      : "border-[#10B981] bg-[#10B981]/10 text-[#047857] dark:text-[#6EE7B7]"
+                  }`}
+                >
                   <span className="inline-flex items-center gap-2">
-                    <AlertTriangle
-                      className="h-3.5 w-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    {toastMessage}
+                    {toast.variant === "warning" ? (
+                      <AlertTriangle
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <CheckCircle2
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {toast.message}
                   </span>
                   <button
                     type="button"
                     aria-label="Dismiss notification"
-                    onClick={() => setToastMessage(null)}
-                    className="rounded-full p-0.5 hover:bg-[#D97706]/15"
+                    onClick={() => setToast(null)}
+                    className={`rounded-full p-0.5 ${
+                      toast.variant === "warning"
+                        ? "hover:bg-[#D97706]/15"
+                        : "hover:bg-[#10B981]/15"
+                    }`}
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -979,11 +1013,12 @@ export default function App() {
                     artifactOpen={artifactOpen}
                     composerText={draftInput}
                     isAnalyzing={isAnalyzing}
+                    isRefining={isRefining}
                     auditStep={auditStep}
                     onComposerChange={setDraftInput}
                     onSubmitFollowUp={handleSubmitFollowUp}
                     onQuickPick={handleQuickPick}
-                    onReanalyzeEdited={(txt) => void runAnalysis(txt)}
+                    onReanalyzeEdited={(txt) => void runAnalysis(txt, report.id)}
                     onSelectItem={(id) => setSelectedItemId(id)}
                     onOpenArtifact={openCanvasAt}
                   />
@@ -1004,7 +1039,7 @@ export default function App() {
                         stiffness: 300,
                         damping: 30,
                       }}
-                      className="flex min-h-[540px] min-w-0 scroll-mt-14 flex-col bg-[#FCFAF7] px-2.5 pb-3 pt-1 sm:px-3.5 sm:pb-4 lg:h-full lg:min-h-0 lg:w-[54%] lg:flex-1 lg:scroll-mt-0 lg:overflow-hidden lg:pl-1.5 lg:pr-3.5 dark:bg-[#141312]"
+                      className="fixed inset-0 z-40 flex flex-col bg-[#FCFAF7] p-2 sm:p-3 lg:static lg:inset-auto lg:z-auto lg:h-full lg:min-h-0 lg:w-[54%] lg:flex-1 lg:overflow-hidden lg:pl-1.5 lg:pr-3.5 lg:pb-4 lg:pt-1 dark:bg-[#141312]"
                     >
                       <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[22px] border border-[#EAE4D9] bg-[#FFFFFF] shadow-[0_6px_26px_rgba(24,23,21,0.05)] dark:border-[#2F2C27] dark:bg-[#1B1A18] dark:shadow-[0_12px_36px_rgba(0,0,0,0.45)]">
                         {/* Segmented Tab Bar with Sliding Warm Ink Pill */}
@@ -1024,7 +1059,7 @@ export default function App() {
                                   type="button"
                                   aria-selected={active}
                                   onClick={() => setActiveArtifactTab(tab.id)}
-                                  className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#181715] dark:focus-visible:outline-[#F5F2EB] ${
+                                  className={`relative inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#181715] sm:gap-1.5 sm:px-2.5 sm:text-[12px] dark:focus-visible:outline-[#F5F2EB] ${
                                     active
                                       ? "text-[#FCFAF7] dark:text-[#141312]"
                                       : "text-[#5C5951] hover:text-[#181715] dark:text-[#A39E93] dark:hover:text-[#F5F2EB]"
@@ -1107,6 +1142,7 @@ export default function App() {
                               {activeArtifactTab === "brief" && (
                                 <EditableBrief
                                   report={report}
+                                  darkMode={darkMode}
                                   onUpdateField={handleUpdateField}
                                   onRevertField={handleRevertField}
                                   onToggleDeliverable={handleToggleDeliverable}

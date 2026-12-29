@@ -110,7 +110,8 @@ export function TopBar({
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#181715] px-3.5 py-1.5 text-[12.5px] font-medium text-[#FCFAF7] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715] dark:bg-[#F5F2EB] dark:text-[#141312] dark:focus-visible:outline-[#F5F2EB]"
               >
                 <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Open Canvas</span>
+                <span className="sm:hidden">Canvas</span>
+                <span className="hidden sm:inline">Open Canvas</span>
               </motion.button>
             )}
           </AnimatePresence>

@@ -22,4 +22,18 @@ describe("analyzer fallback & modes", () => {
     expect(report.items.length).toBeGreaterThanOrEqual(7);
     expect(report.blockedHallucinationCount).toBe(0);
   });
+
+  it("deduplicates repeated quotes and handles XSS payloads safely as plain text", async () => {
+    const payload =
+      "<script>alert('xss')</script> Build a site quickly and quickly ASAP.";
+    const { report } = await analyzeRequest(payload, {
+      maskPii: true,
+      preferLlm: false,
+    });
+    const unclearQuotes = report.items
+      .filter((i) => i.status === "unclear" && i.quote)
+      .map((i) => `${i.pillar}|${i.quote!.trim().toLowerCase()}`);
+    expect(new Set(unclearQuotes).size).toBe(unclearQuotes.length);
+    expect(report.originalRequest).toContain("<script>alert('xss')</script>");
+  });
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronDown,
@@ -30,6 +30,14 @@ export function LlmSettingsModal({
   const [draftKey, setDraftKey] = useState(apiKey);
   const [showKey, setShowKey] = useState(false);
   const [showAdvancedKey, setShowAdvancedKey] = useState(Boolean(apiKey));
+
+  useEffect(() => {
+    if (isOpen) {
+      setDraftPreferLlm(preferLlm);
+      setDraftKey(apiKey);
+      setShowAdvancedKey(Boolean(apiKey));
+    }
+  }, [isOpen, preferLlm, apiKey]);
 
   const handleSave = () => {
     onSave(draftPreferLlm, draftKey.trim());

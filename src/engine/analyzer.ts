@@ -61,6 +61,19 @@ function buildBriefFields(items: ReviewItem[]): Record<PillarId, BriefFieldState
   return fields;
 }
 
+function dedupeVerifiedItems(items: ReviewItem[]): ReviewItem[] {
+  const seen = new Set<string>();
+  const result: ReviewItem[] = [];
+  for (const item of items) {
+    const basis = (item.quote ?? item.summary).trim().toLowerCase();
+    const key = `${item.pillar}|${item.status}|${basis}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result;
+}
+
 function ensureAllPillarsRepresented(items: ReviewItem[]): ReviewItem[] {
   const result = [...items];
   for (const pillar of PILLAR_ORDER) {
@@ -209,7 +222,8 @@ export async function analyzeRequest(
     };
   });
 
-  const completeItems = ensureAllPillarsRepresented(verifiedItems);
+  const dedupedItems = dedupeVerifiedItems(verifiedItems);
+  const completeItems = ensureAllPillarsRepresented(dedupedItems);
   const briefFields = buildBriefFields(completeItems);
 
   const report: BriefReadyReport = {

@@ -25,6 +25,7 @@ import {
   formatUpgradedPrompt,
 } from "../engine/exporters";
 import { runSimulatedHallucinationCheck } from "../engine/quoteVerifier";
+import { copyTextSafely } from "../utils/clipboard";
 import {
   PILLAR_META,
   PILLAR_ORDER,
@@ -47,6 +48,7 @@ interface ChatThreadProps {
   artifactOpen: boolean;
   composerText: string;
   isAnalyzing: boolean;
+  isRefining?: boolean;
   auditStep?: number;
   onComposerChange: (text: string) => void;
   onSubmitFollowUp: () => void;
@@ -130,29 +132,6 @@ function buildHighlightedSegments(
   return segments;
 }
 
-async function copyTextSafely(text: string): Promise<void> {
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
-    }
-  } catch {
-    // Fall through to execCommand fallback
-  }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.setAttribute("readonly", "");
-  ta.style.position = "fixed";
-  ta.style.left = "-9999px";
-  document.body.appendChild(ta);
-  ta.select();
-  try {
-    document.execCommand("copy");
-  } finally {
-    document.body.removeChild(ta);
-  }
-}
-
 function MorphCopyIcon({ copied }: { copied: boolean }) {
   return (
     <AnimatePresence mode="wait" initial={false}>
@@ -182,6 +161,7 @@ export function ChatThread({
   artifactOpen,
   composerText,
   isAnalyzing,
+  isRefining = false,
   auditStep = 1,
   onComposerChange,
   onSubmitFollowUp,
@@ -309,7 +289,7 @@ export function ChatThread({
       ((e.metaKey || e.ctrlKey) && e.key === "Enter")
     ) {
       e.preventDefault();
-      if (composerText.trim() && !isAnalyzing) onSubmitFollowUp();
+      if (composerText.trim() && !isAnalyzing && !isRefining) onSubmitFollowUp();
     }
   };
 
@@ -892,8 +872,10 @@ export function ChatThread({
                         {remainingGapCount > 0 && (
                           <p className="mt-2 border-t border-[#EAE4D9]/70 pt-2 text-[11.5px] text-[#5C5951] dark:border-[#2F2C27] dark:text-[#A39E93]">
                             +{remainingGapCount} more open{" "}
-                            {remainingGapCount === 1 ? "pillar" : "pillars"}{" "}
-                            appear next as you resolve these, or reply below.
+                            {remainingGapCount === 1
+                              ? "pillar appears"
+                              : "pillars appear"}{" "}
+                            next as you resolve these, or reply below.
                           </p>
                         )}
                       </motion.section>
@@ -935,31 +917,42 @@ export function ChatThread({
                         <MorphCopyIcon copied={copiedAction === "questions"} />
                       </motion.button>
 
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => onOpenArtifact("brief")}
-                        className="group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#EAE4D9] bg-[#FFFFFF] px-3.5 py-2 text-[12.5px] font-medium text-[#181715] transition-colors hover:border-[#181715]/35 hover:bg-[#F4F0E8]/60 focus-visible:outline-2 focus-visible:outline-[#181715] dark:border-[#2F2C27] dark:bg-[#1B1A18] dark:text-[#F5F2EB] dark:hover:border-[#F5F2EB]/35 dark:hover:bg-[#23211E]"
-                      >
-                        <span>Open Canvas</span>
-                        <ArrowRight
-                          className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
-                          aria-hidden="true"
-                        />
-                      </motion.button>
+                      {!artifactOpen && (
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.97 }}
+                          onClick={() => onOpenArtifact("brief")}
+                          className="group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#EAE4D9] bg-[#FFFFFF] px-3.5 py-2 text-[12.5px] font-medium text-[#181715] transition-colors hover:border-[#181715]/35 hover:bg-[#F4F0E8]/60 focus-visible:outline-2 focus-visible:outline-[#181715] dark:border-[#2F2C27] dark:bg-[#1B1A18] dark:text-[#F5F2EB] dark:hover:border-[#F5F2EB]/35 dark:hover:bg-[#23211E]"
+                        >
+                          <span>Open Canvas</span>
+                          <ArrowRight
+                            className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                            aria-hidden="true"
+                          />
+                        </motion.button>
+                      )}
                     </div>
 
                     {/* Subtle Judge Demo: Hallucination Check */}
                     <div>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           setHallucinationDemo(
                             runSimulatedHallucinationCheck(
                               report.originalRequest
                             )
-                          )
-                        }
+                          );
+                          requestAnimationFrame(() => {
+                            const el = scrollContainerRef.current;
+                            if (el) {
+                              el.scrollTo({
+                                top: el.scrollHeight,
+                                behavior: "smooth",
+                              });
+                            }
+                          });
+                        }}
                         className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#5C5951] underline decoration-[#EAE4D9] underline-offset-4 transition-colors hover:text-[#181715] hover:decoration-[#181715] dark:text-[#A39E93] dark:decoration-[#2F2C27] dark:hover:text-[#F5F2EB] dark:hover:decoration-[#F5F2EB]"
                       >
                         <ShieldAlert
@@ -1030,7 +1023,7 @@ export function ChatThread({
           </AnimatePresence>
 
           {/* Multi-Turn Follow-Up Refinement Turns */}
-          {followUps.length > 0 && (
+          {(followUps.length > 0 || isRefining) && (
             <div className="flex flex-col gap-5 pt-1">
               <AnimatePresence initial={false}>
                 {followUps.map((turn) => (
@@ -1078,6 +1071,16 @@ export function ChatThread({
                   </motion.div>
                 ))}
               </AnimatePresence>
+              {isRefining && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-3 text-[13px] text-[#5C5951] dark:text-[#A39E93]"
+                >
+                  <SparkleMark size="sm" spin />
+                  <span>Updating brief…</span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1100,13 +1103,17 @@ export function ChatThread({
               value={composerText}
               onChange={(e) => onComposerChange(e.target.value)}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Answer a gap or paste client's reply (e.g. '4 pages, May 15, $1,500')…"
-              className="font-editorial studio-scroll max-h-32 flex-1 resize-none bg-transparent py-1.5 text-[16px] leading-relaxed text-[#181715] placeholder:text-[#5C5951]/75 focus:outline-none dark:text-[#F5F2EB] dark:placeholder:text-[#A39E93]/75"
+              placeholder="Answer a gap or paste client's reply…"
+              className={`font-editorial studio-scroll max-h-32 min-h-[36px] flex-1 resize-none bg-transparent py-1.5 text-[15.5px] leading-snug text-[#181715] placeholder:truncate placeholder:text-[#5C5951]/75 focus:outline-none dark:text-[#F5F2EB] dark:placeholder:text-[#A39E93]/75 ${
+                composerText.includes("\n") || composerText.length > 60
+                  ? "overflow-y-auto"
+                  : "overflow-y-hidden"
+              }`}
             />
             <motion.button
               type="button"
               aria-label="Send follow-up"
-              disabled={!composerText.trim() || isAnalyzing}
+              disabled={!composerText.trim() || isAnalyzing || isRefining}
               whileTap={{ scale: composerText.trim() ? 0.94 : 1 }}
               onClick={onSubmitFollowUp}
               className="group flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#181715] text-[#FCFAF7] transition-opacity hover:opacity-90 disabled:bg-[#EAE4D9] disabled:text-[#5C5951]/60 dark:bg-[#F5F2EB] dark:text-[#141312] dark:disabled:bg-[#2F2C27] dark:disabled:text-[#A39E93]/50"
