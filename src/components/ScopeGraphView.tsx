@@ -116,9 +116,7 @@ export function ScopeGraphView({
   onJumpToBrief,
 }: ScopeGraphViewProps) {
   const [filter, setFilter] = useState<StatusFilter>("all");
-  const [fitToWidth, setFitToWidth] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 640 : true
-  );
+  const [fitToWidth, setFitToWidth] = useState<boolean>(true);
   const [hoveredLeafId, setHoveredLeafId] = useState<string | null>(null);
   const [hoveredPillar, setHoveredPillar] = useState<PillarId | null>(null);
   const [mermaidCopied, setMermaidCopied] = useState(false);
@@ -386,13 +384,9 @@ export function ScopeGraphView({
       all: report.items.length,
       confirmed: report.items.filter((i) => i.status === "confirmed").length,
       unclear: report.items.filter((i) => i.status === "unclear").length,
-      missing: report.items.filter(
-        (i) =>
-          i.status === "missing" &&
-          readiness.pillarStates[i.pillar] !== "user-edited"
-      ).length,
+      missing: readiness.missingCount,
     }),
-    [report.items, readiness.pillarStates]
+    [report.items, readiness.missingCount]
   );
 
   const filterDefs: Array<{

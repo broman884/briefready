@@ -1080,7 +1080,10 @@ export default function App() {
                                     className="relative z-10 h-3.5 w-3.5 shrink-0"
                                     aria-hidden="true"
                                   />
-                                  <span className="relative z-10">
+                                  <span className="relative z-10 sm:hidden">
+                                    {tab.id === "agent" ? "AGENT" : tab.label}
+                                  </span>
+                                  <span className="relative z-10 hidden sm:inline">
                                     {tab.label}
                                   </span>
                                   {typeof tab.badge === "number" &&

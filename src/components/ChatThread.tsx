@@ -301,7 +301,7 @@ export function ChatThread({
       {/* Scrollable Chat Stream */}
       <div
         ref={scrollContainerRef}
-        className="studio-scroll flex-1 overflow-y-auto px-4 pb-8 pt-5 sm:px-6 sm:pt-7"
+        className="studio-scroll flex-1 overflow-y-auto px-4 pb-16 pt-5 sm:px-6 sm:pt-7"
       >
         <div
           className={`mx-auto flex w-full flex-col gap-7 ${
@@ -943,7 +943,7 @@ export function ChatThread({
                               report.originalRequest
                             )
                           );
-                          requestAnimationFrame(() => {
+                          window.setTimeout(() => {
                             const el = scrollContainerRef.current;
                             if (el) {
                               el.scrollTo({
@@ -951,7 +951,7 @@ export function ChatThread({
                                 behavior: "smooth",
                               });
                             }
-                          });
+                          }, 260);
                         }}
                         className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#5C5951] underline decoration-[#EAE4D9] underline-offset-4 transition-colors hover:text-[#181715] hover:decoration-[#181715] dark:text-[#A39E93] dark:decoration-[#2F2C27] dark:hover:text-[#F5F2EB] dark:hover:decoration-[#F5F2EB]"
                       >

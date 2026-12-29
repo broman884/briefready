@@ -49,9 +49,9 @@ export function TopBar({
             <Menu className="h-4.5 w-4.5" aria-hidden="true" />
           </button>
 
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <SparkleMark size="sm" />
-            <span className="font-editorial truncate text-[17px] font-medium tracking-[-0.01em] text-[#181715] dark:text-[#F5F2EB]">
+            <span className="font-editorial hidden truncate text-[17px] font-medium tracking-[-0.01em] text-[#181715] sm:inline dark:text-[#F5F2EB]">
               BriefReady
             </span>
           </div>
